@@ -1,0 +1,45 @@
+# ==============================================================================
+# GRADIA - Variables de entorno locales (.dev.vars)
+# Copia este archivo como .dev.vars y completa tus valores reales.
+# Solo desarrollo local. Producción usa secretos de Cloudflare.
+# Gemini nativo: LLM_PROVIDER=google y GOOGLE_API_KEY=tu-clave-local
+# GOOGLE_MODEL_FAST=gemini-flash-lite-latest
+# GOOGLE_MODEL_SMART=gemini-flash-lite-latest
+# OpenRouter: LLM_PROVIDER=openrouter, OPENROUTER_API_KEY y OPENROUTER_MODEL_FAST.
+# Usa el identificador exacto del catálogo, incluido :free si existe esa variante.
+# ==============================================================================
+
+# 1. Cerebro de IA (configuración actual: Google)
+LLM_PROVIDER=google
+GOOGLE_API_KEY=tu_clave_google
+# Alternativa Anthropic (cambiar también LLM_PROVIDER):
+# ANTHROPIC_API_KEY=sk-ant-api03-...
+# Si prefieres OpenAI en lugar de Anthropic:
+# OPENAI_API_KEY=sk-proj-...
+
+# 2. Panel de administración (/admin)
+# Usuario siempre es: admin
+DASHBOARD_PASSWORD=tu_clave_secreta_aqui
+
+# 3. Base de conocimiento
+KB_REINDEX_TOKEN=token_secreto_para_reindexar_kb
+
+# 4. Notificaciones y Handoff al dueño (opcional)
+OWNER_EMAIL=tu_correo@ejemplo.com
+# OWNER_TELEGRAM_CHAT_ID=123456789
+# RESEND_API_KEY=re_...
+
+# 5. Canales de mensajería (opcional - agrega según lo que vayas a probar)
+# Telegram:
+# TELEGRAM_BOT_TOKEN=123456789:ABCdef...
+
+# WhatsApp (Meta Cloud API oficial):
+# WHATSAPP_PHONE_NUMBER_ID=...
+# WHATSAPP_ACCESS_TOKEN=...
+# WHATSAPP_VERIFY_TOKEN=...
+# WHATSAPP_APP_SECRET=...
+
+# Meta / Messenger / Instagram:
+# META_PAGE_ACCESS_TOKEN=...
+# META_VERIFY_TOKEN=...
+# META_APP_SECRET=...

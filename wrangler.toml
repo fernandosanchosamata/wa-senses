@@ -1,0 +1,86 @@
+# Member replaces {{BOT_SLUG}} via the skill /configurar-mi-chatbot.
+# DO NOT commit member-specific values to git.
+
+name = "wa-sensespsicologos"
+account_id = "f68f54247c2d3d2c9e01e238fb926776"
+main = "src/index.ts"
+compatibility_date = "2026-05-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "AGENT"
+class_name = "SupportAgent"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SupportAgent"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "senses_bot_db"
+database_id = "e22c5555-988a-41a7-b62a-2e97b9028786"
+
+[[vectorize]]
+binding = "KB"
+index_name = "senses_bot_kb"
+
+# R2 bucket is optional unless media catalog is enabled
+# [[r2_buckets]]
+# binding = "CATALOG"
+# bucket_name = "gradia-bot-catalog"
+
+[vars]
+# Business identity is managed in the panel (D1 settings).
+BOT_LANGUAGE = "es"
+BOT_TIER = "pro"  # 'free' | 'pro'
+BUFFER_SECONDS = "15"
+DASHBOARD_BASE_URL = "https://wa-sensespsicologos.fernandosanchosamata.workers.dev"
+LLM_PROVIDER = "google"
+GOOGLE_MODEL_FAST = "gemini-flash-lite-latest"
+GOOGLE_MODEL_SMART = "gemini-3.8-flash"
+# ZERNIO_ACCOUNT_ID = "<CUENTA-PROPIA-DE-SENSES>"
+
+
+# Optional egress (ticket 7E5F40): Worker→Anthropic/Zernio 400 vacío.
+#   AGENT_LOCATION_HINT = "wnam"   # pin DOs near US (only on FIRST create)
+#   ANTHROPIC_BASE_URL = "https://gateway.ai.cloudflare.com/v1/<account>/<gw>/anthropic"
+#   CF_AIG_TOKEN               secret — AI Gateway (cf-aig-authorization)
+#
+# Secrets (set with `wrangler secret put <NAME>` — never commit values):
+#   GOOGLE_API_KEY            required cuando LLM_PROVIDER=google
+#   ANTHROPIC_API_KEY         alternativa cuando LLM_PROVIDER=anthropic
+#   DASHBOARD_PASSWORD         required (Pro) — HTTP Basic Auth for /admin (user: admin)
+#   KB_REINDEX_TOKEN           required — guards POST /kb/reindex (header: X-Reindex-Token)
+#                              set with: wrangler secret put KB_REINDEX_TOKEN
+#   TELEGRAM_BOT_TOKEN         per-channel — Telegram bot
+#   MANYCHAT_API_KEY           per-channel — ManyChat (Pro)
+#   TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_WA_FROM   per-channel — Twilio WhatsApp (Pro)
+#   CALCOM_API_KEY             optional — scheduleAppointment (Pro)
+#   GOOGLE_SERVICE_ACCOUNT_JSON  optional — Sheets export (Pro)
+#   RESEND_API_KEY             optional — handoff email
+#   OWNER_EMAIL                handoff email recipient
+#   OWNER_TELEGRAM_CHAT_ID     handoff notification (default channel — owner /start's the bot)
+#   OWNER_WA_NUMBER            handoff WhatsApp DM recipient (Pro)
+#   TWILIO_HANDOFF_CONTENT_SID approved WhatsApp template SID for the handoff DM (Pro)
+#   CONTROL_PLANE_TOKEN        optional (secret) — Bearer the hosted control plane presents to call /api/*
+#                              set with: wrangler secret put CONTROL_PLANE_TOKEN
+#   CONTROL_PLANE_URL          optional (var) — base URL of the control plane (future reports / license check)
+
+[triggers]
+# AGREGA ticks aquí si los necesitas, pero NO quites "0 3 * * *": los trabajos
+# nocturnos (purga, insights, flywheel, reporte al dueño) solo corren en ese tick
+# — ver DAILY_CRON en src/crons/schedule.ts. Sin él dejan de correr en silencio.
+crons = ["0 3 * * *"]  # daily 3am UTC: purge old messages
+
+# DASHBOARD_PASSWORD  (secret) — HTTP Basic Auth password for the admin dashboard; username is always "admin".
+# Set it with: wrangler secret put DASHBOARD_PASSWORD

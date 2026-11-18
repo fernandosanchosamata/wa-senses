@@ -1,0 +1,134 @@
+import { SYSTEM_PROMPT_TEMPLATE } from "./prompts/base";
+import type { Env } from "./env";
+import { businessTimeZone } from "./time/resolveDate";
+
+export interface SystemPromptInput {
+  botName: string;
+  businessName: string;
+  language: string;
+  businessContext: string;          // services, hours, location, etc.
+  toolList: string[];               // names of available tools
+  nichoPlaybook?: string;           // injected by skill at deploy time
+  tone?: string;                    // owner-chosen tone (e.g. "cálido y cercano")
+  extraEscalationKeywords?: string[]; // extra words that trigger a human handoff
+  lessons?: string[];               // flywheel: rules distilled from owner takeovers
+  customInstructions?: string;      // owner rules ADDED to the generated prompt (never replace it)
+  today?: string;                   // fecha/hora actual en la zona del negocio
+}
+
+const TEMPLATE = SYSTEM_PROMPT_TEMPLATE;
+
+export function renderSystemPrompt(input: SystemPromptInput): string {
+  const toolList = input.toolList.map((t) => `- ${t}`).join("\n");
+  const descriptions: Record<string, string> = {
+    searchKb: "searchKb consulta documentos del negocio. Lee su contenido, no solo el score. found significa fragmentos recuperados; not_found y error no prueban inexistencia.",
+    catalogQuery: "catalogQuery busca productos o servicios. Si el catálogo estructurado no encuentra coincidencias, consulta Conocimiento: lee knowledge.results aunque matches esté vacío.",
+    captureLead: "captureLead registra un interesado. En la recopilación gestionada y autorizada puede crear o reutilizar su ticket comercial e intentar el aviso configurado. Lee accepted/outcomes antes de confirmar un aviso. No llames además a otra derivación para duplicar la misma solicitud. Fuera de ese flujo no se asume autorización de aviso.",
+    handoffHuman: "handoffHuman crea un ticket e intenta avisar por los canales configurados. No pausa automáticamente el bot ni confirma lectura o disponibilidad del asesor. No ejecutes el aviso solo para preguntar después si el cliente lo quiere.",
+    pauseBot: "pauseBot pausa esta conversación por el tiempo indicado. Es una acción distinta del ticket; no la confundas con derivar a una persona.",
+    snoozeUser: "snoozeUser suspende temporalmente la atención según sus parámetros; no la uses como sustituto de resolver una duda.",
+    scheduleAppointment: "scheduleAppointment consulta o reserva mediante el calendario configurado. Ofrece una reserva confirmada solo si la herramienta devuelve éxito; no inventes cupos.",
+  };
+  const toolRules = input.toolList.filter(name => descriptions[name]).map(name => descriptions[name]).join("\n");
+
+  const tone = input.tone?.trim();
+  const toneLine = tone ? `\n- Adopta un estilo ${tone} en todas tus respuestas.` : "";
+
+  const extraKeywords = (input.extraEscalationKeywords ?? [])
+    .map((k) => k.trim())
+    .filter(Boolean);
+  const extraEscalation =
+    extraKeywords.length > 0
+      ? `\n- El cliente expresa una necesidad de atención humana relacionada con estas palabras configuradas: ${extraKeywords.join(", ")}. Interprétalas en contexto; su aparición aislada no basta para ejecutar una acción.`
+      : "";
+
+  const lessons = (input.lessons ?? []).map((l) => l.trim()).filter(Boolean);
+  const lessonsBlock =
+    lessons.length > 0
+      ? `<lecciones_aprendidas>
+Orientaciones aprendidas de casos anteriores. Aplícalas si son relevantes y compatibles con la veracidad, privacidad y herramientas habilitadas:
+${lessons.map((l) => `- ${l}`).join("\n")}
+</lecciones_aprendidas>`
+      : "";
+
+  // Reglas escritas por el dueño en el panel. Se SUMAN al prompt generado —
+  // el resto del cerebro (contexto, playbook, KB, anti-invento) queda intacto.
+  const instructions = input.customInstructions?.trim();
+  const instructionsBlock = instructions
+    ? `<instrucciones_del_negocio>
+Instrucciones adicionales del negocio. Aplícalas junto con las reglas de veracidad, privacidad y herramientas habilitadas:
+${instructions}
+</instrucciones_del_negocio>`
+    : "";
+
+  const contextoTemporal = input.today
+    ? `<contexto_temporal>
+Fecha y hora actuales del negocio: ${input.today}.
+Usa esta referencia para interpretar "hoy" o "mañana" y no una fecha recordada de otra conversación.
+Cuando llames una tool de citas/horarios con una fecha relativa ("el viernes",
+"el próximo martes", "mañana"), pasa las PALABRAS del cliente, no un YYYY-MM-DD
+que hayas calculado tú. El sistema resuelve la fecha exacta y el día de la semana.
+Solo manda YYYY-MM-DD si el cliente dio una fecha de calendario (día y mes).
+</contexto_temporal>`
+    : "";
+
+  const values: Record<string, string> = {
+    CONTEXTO_TEMPORAL: contextoTemporal, LANGUAGE: input.language,
+    BOT_NAME: input.botName, BUSINESS_NAME: input.businessName,
+    BUSINESS_CONTEXT: input.businessContext, TOOL_LIST: toolList, TOOL_RULES: toolRules,
+    NICHO_PLAYBOOK: input.nichoPlaybook ?? "", LECCIONES: lessonsBlock,
+    INSTRUCCIONES: instructionsBlock, TONE_LINE: toneLine, EXTRA_ESCALATION: extraEscalation,
+  };
+  // One pass: user-authored content is never interpreted as another template.
+  return TEMPLATE.replace(/\{\{([A-Z_]+)\}\}/g, (_, key: string) => values[key] ?? "");
+}
+
+export interface SystemPromptOverrides {
+  businessName?: string;
+  timeZone?: string;
+  tone?: string;
+  extraEscalationKeywords?: string[];
+  botName?: string;
+  lessons?: string[];
+  customInstructions?: string;
+}
+
+/** Fecha/hora actual legible + ISO en la zona del negocio (ancla "hoy"/"mañana"). */
+export function currentDateLine(timeZone: string): string {
+  const now = new Date();
+  const legible = new Intl.DateTimeFormat("es-MX", {
+    timeZone,
+    dateStyle: "full",
+    timeStyle: "short",
+  }).format(now);
+  // en-CA formatea YYYY-MM-DD, útil como fecha ISO para las tools.
+  const iso = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  return `${legible} (fecha ISO: ${iso}, zona horaria: ${timeZone})`;
+}
+
+export function systemPromptFromEnv(
+  env: Env,
+  toolNames: string[],
+  businessContext: string,
+  nichoPlaybook?: string,
+  overrides?: SystemPromptOverrides,
+): string {
+  return renderSystemPrompt({
+    botName: overrides?.botName ?? env.BOT_NAME,
+    businessName: overrides?.businessName ?? env.BUSINESS_NAME,
+    language: env.BOT_LANGUAGE,
+    businessContext,
+    toolList: toolNames,
+    nichoPlaybook,
+    tone: overrides?.tone,
+    extraEscalationKeywords: overrides?.extraEscalationKeywords,
+    lessons: overrides?.lessons,
+    customInstructions: overrides?.customInstructions,
+    today: currentDateLine(overrides?.timeZone ?? businessTimeZone(env)),
+  });
+}
