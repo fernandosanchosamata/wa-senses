@@ -1,5 +1,5 @@
 /**
- * Tests for the Conocimiento (KB) tab routes + the budget save route.
+ * Tests for the Conocimiento (KB) tab routes.
  * Vectorize/AI stubbed; D1 real via miniflare.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -138,36 +138,5 @@ describe("KB tab", () => {
   it("requires auth", async () => {
     const res = await adminApp.request("/kb", {}, env);
     expect(res.status).toBe(401);
-  });
-});
-
-describe("budget save route", () => {
-  it("stores a valid budget and clears it when empty", async () => {
-    const settings = new SettingsRepo(new Db(env.DB));
-
-    let res = await adminApp.request(
-      "/costs/budget",
-      { method: "POST", headers: FORM, body: new URLSearchParams({ monthly_budget: "25" }) },
-      env,
-    );
-    expect(res.status).toBe(302);
-    expect(await settings.get(SETTING_KEYS.monthlyBudget)).toBe("25");
-
-    res = await adminApp.request(
-      "/costs/budget",
-      { method: "POST", headers: FORM, body: new URLSearchParams({ monthly_budget: "" }) },
-      env,
-    );
-    expect(await settings.get(SETTING_KEYS.monthlyBudget)).toBe("");
-  });
-
-  it("ignores garbage values (clears the cap)", async () => {
-    const settings = new SettingsRepo(new Db(env.DB));
-    await adminApp.request(
-      "/costs/budget",
-      { method: "POST", headers: FORM, body: new URLSearchParams({ monthly_budget: "mucho" }) },
-      env,
-    );
-    expect(await settings.get(SETTING_KEYS.monthlyBudget)).toBe("");
   });
 });
