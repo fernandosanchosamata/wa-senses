@@ -9,8 +9,8 @@ const page = (tier: "free" | "pro") =>
 describe("dashboard tier gating (nav)", () => {
   it("free: los tabs Pro salen bloqueados y apuntan a /admin/upgrade", () => {
     const html = page("free");
-    // El item Pro (ej. Insights) no linkea a su vista real, sino al upgrade.
-    expect(html).not.toContain('href="/admin/insights"');
+    // El item Pro (ej. Mejoras) no linkea a su vista real, sino al upgrade.
+    expect(html).not.toContain('href="/admin/mejoras"');
     expect(html).toContain('href="/admin/upgrade"');
     expect(html).toContain("PRO"); // badge en el item bloqueado
     expect(html).toContain("Panel de Control");
@@ -25,7 +25,7 @@ describe("dashboard tier gating (nav)", () => {
 
   it("pro: todos los tabs linkean a su vista real, sin badge PRO", () => {
     const html = page("pro");
-    for (const href of ["/admin/insights", "/admin/stats", "/admin/costs", "/admin/mejoras", "/admin/campanas"]) {
+    for (const href of ["/admin/mejoras"]) {
       expect(html).toContain(`href="${href}"`);
     }
     expect(html).toContain("Panel de Control");
@@ -34,12 +34,12 @@ describe("dashboard tier gating (nav)", () => {
 
   it("sin env (fallback) asume Pro — no oculta nada", () => {
     const html = layout({ title: "T", activeTab: "overview", body: "x" });
-    expect(html).toContain('href="/admin/insights"');
+    expect(html).toContain('href="/admin/mejoras"');
   });
 
   it("renderUpgrade arma la página de venta con CTA a la comunidad", () => {
-    const html = renderUpgrade(envOf("free"), "Insights");
-    expect(html).toContain("Insights");
+    const html = renderUpgrade(envOf("free"), "Mejoras");
+    expect(html).toContain("Mejoras");
     expect(html).toContain('href="https://gradia-labs.com/"');
     expect(html).toContain("Subir a Pro");
   });

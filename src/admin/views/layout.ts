@@ -43,7 +43,6 @@ const NAV: Section[] = [
       { id: "conversations", label: "Conversaciones", href: "/admin/conversations", icon: "messages-square" },
       { id: "leads", label: "Leads", href: "/admin/leads", icon: "user-plus" },
       { id: "tickets", label: "Tickets", href: "/admin/tickets", icon: "life-buoy" },
-      { id: "campanas", label: "Campañas", href: "/admin/campanas", icon: "megaphone" },
     ],
   },
   {
@@ -54,14 +53,6 @@ const NAV: Section[] = [
       { id: "mejoras", label: "Mejoras", href: "/admin/mejoras", icon: "sparkles" },
       { id: "conexiones", label: "Conexiones", href: "/admin/conexiones", icon: "plug-zap" },
       { id: "config", label: "Configuración", href: "/admin/config", icon: "sliders-horizontal" },
-    ],
-  },
-  {
-    label: "Análisis",
-    items: [
-      { id: "insights", label: "Insights", href: "/admin/insights", icon: "scan-eye" },
-      { id: "stats", label: "Estadísticas", href: "/admin/stats", icon: "bar-chart-3" },
-      { id: "costs", label: "Costos", href: "/admin/costs", icon: "receipt" },
     ],
   },
 ];

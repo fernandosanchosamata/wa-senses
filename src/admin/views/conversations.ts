@@ -14,12 +14,18 @@
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { InsightsRepo } from "../../db/insights";
-import { SENTIMENT_BADGE } from "./insights";
 import { costOfUsage, type ModelId } from "../../pricing";
 import { channelLabel } from "../../channels/labels";
 import { layout } from "./layout";
 import { fmtDateTime } from "../format";
 import { businessTimeZone } from "../../time/resolveDate";
+
+const SENTIMENT_BADGE: Record<string, { txt: string }> = {
+  positive: { txt: "🙂 Contento" },
+  neutral: { txt: "Neutral" },
+  frustrated: { txt: "😕 Frustrado" },
+  angry: { txt: "😠 Enojado" },
+};
 
 /** Tiempo relativo corto en español (ej. "hace 5 min", "hace 2 h", "hace 3 d"). */
 function ago(ms: number | null | undefined): string {
@@ -43,9 +49,7 @@ const LEAD_BADGE: Record<string, { txt: string; color: string }> = {
   lost: { txt: "✖ Perdido", color: "var(--dim)" },
 };
 
-// We reuse SENTIMENT_BADGE's `.txt` labels (insights.ts) but render inbox pills
-// with inline token colors; both maps use the same semantics (frustrated→amber,
-// angry→red) so the two views stay visually coherent.
+// Inbox sentiment pills use inline token colors (frustrated→amber, angry→red).
 const SENTIMENT_COLOR: Record<string, string> = {
   positive: "var(--ok)",
   neutral: "var(--dim)",

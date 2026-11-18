@@ -30,8 +30,6 @@ import { adminAuth } from "./auth";
 import { layout, renderUpgrade } from "./views/layout";
 import { isPro } from "../config";
 import { renderOverview } from "./views/overview";
-import { renderStats } from "./views/stats";
-import { renderCosts } from "./views/costs";
 import {
   renderInbox,
   renderInboxList,
@@ -41,8 +39,6 @@ import {
 import { pickAdapter } from "../replies/sender";
 import { channelLabel } from "../channels/labels";
 import type { ChannelId } from "../channels/shared";
-import { renderInsights } from "./views/insights";
-import { analyzeConversations } from "../insights/analyzer";
 import { renderAgentePage, renderAgenteCanvas, renderNodeModal, toggleTool, toastOob } from "./views/agente";
 import { renderKbList, renderKbEditor } from "./views/kb";
 import { KbDocsRepo, indexDoc, removeDocVectors, reindexAll, MAX_DOC_CHARS } from "../kb/docs";
@@ -53,8 +49,7 @@ import { renderLeads, exportLeadsCsv } from "./views/leads";
 import { renderTickets } from "./views/tickets";
 import { renderConfig } from "./views/config";
 import { renderConexiones } from "./views/conexiones";
-import { renderCampanas } from "./views/campanas";
-import { sendCampaign, createHandoffTemplate, contentApprovalStatus } from "../campaigns";
+import { createHandoffTemplate, contentApprovalStatus } from "../handoff-template";
 import { Db } from "../db/client";
 import { LeadsRepo, type Lead } from "../db/leads";
 import { TicketsRepo } from "../db/tickets";
@@ -109,11 +104,7 @@ adminApp.use("*", async (c, next) => {
 // ruta Pro (URL directa, bookmark, click al item bloqueado), servimos la página
 // de upgrade en vez de la vista real. Los datos Pro nunca se exponen en free.
 const PRO_GATE: Array<[string, string]> = [
-  ["/admin/insights", "Insights"],
-  ["/admin/stats", "Estadísticas"],
-  ["/admin/costs", "Costos"],
   ["/admin/mejoras", "Mejoras"],
-  ["/admin/campanas", "Campañas"],
 ];
 adminApp.use("*", async (c, next) => {
   if (isPro(c.env)) return next();
@@ -137,20 +128,6 @@ adminApp.get("/projects", (c) =>
 // --- Read-only tabs ---------------------------------------------------------
 
 adminApp.get("/overview", async (c) => c.html(await renderOverview(c.env)));
-
-adminApp.get("/stats", async (c) => c.html(await renderStats(c.env)));
-
-adminApp.get("/costs", async (c) => c.html(await renderCosts(c.env, c.req.query("saved") === "1")));
-
-// Monthly AI budget (Costos tab). Empty value clears the cap.
-adminApp.post("/costs/budget", async (c) => {
-  const form = await c.req.formData();
-  const raw = String(form.get("monthly_budget") ?? "").trim();
-  const n = Number.parseFloat(raw);
-  const value = raw !== "" && Number.isFinite(n) && n > 0 ? String(n) : "";
-  await new SettingsRepo(new Db(c.env.DB)).set(SETTING_KEYS.monthlyBudget, value);
-  return c.redirect("/admin/costs?saved=1");
-});
 
 // --- Conocimiento (KB editable, F4) -------------------------------------------
 
@@ -369,30 +346,6 @@ adminApp.get("/conversations/:id", (c) =>
   c.redirect(`/admin/conversations?c=${encodeURIComponent(c.req.param("id"))}`),
 );
 
-// Insights tab. Visiting it opportunistically grades a few pending
-// conversations in the background (waitUntil) so the tab catches up on its own
-// even without pressing "Analizar ahora". TODO: move the main run to
-// scheduled() in index.ts once the channels/meta work in flight there lands.
-adminApp.get("/insights", async (c) => {
-  try {
-    c.executionCtx.waitUntil(
-      analyzeConversations(c.env, { limit: 3 }).catch((e) =>
-        console.error("[insights] background analysis failed:", e),
-      ),
-    );
-  } catch {
-    // no executionCtx (tests) — render without background catch-up
-  }
-  return c.html(await renderInsights(c.env, c.req.query("analyzed") ?? undefined));
-});
-
-// "Analizar ahora": grade up to 10 pending conversations inline, then redirect
-// back with the count for the confirmation banner.
-adminApp.post("/insights/analyze", async (c) => {
-  const result = await analyzeConversations(c.env, { limit: 10 });
-  return c.redirect(`/admin/insights?analyzed=${result.analyzed}`);
-});
-
 // "Mi Agente": n8n-style canvas of how the bot works. The canvas fragment is
 // polled by HTMX every 15s (live activity pulse); node panels load on click.
 adminApp.get("/agente", async (c) => c.html(await renderAgentePage(c.env)));
@@ -495,62 +448,6 @@ adminApp.post("/notifications/test",async c=>{
   const now=Date.now();
   const result=await dispatchNotice(c.env,{id:`test:${Math.floor(now/60_000)}`,kind:"test",conversation_id:null,ticket_id:null,lead_id:null,pause_applied_at:null,created_at:now},`Prueba de avisos de ${c.env.BUSINESS_NAME}. No corresponde a un cliente ni crea un lead.`,"Prueba de avisos del bot");
   return c.redirect("/admin/notifications?message="+encodeURIComponent(result.accepted ? "Prueba aceptada por el proveedor; revisa tu bandeja o Telegram.":"No se confirmó el envío de la prueba. Revisa los estados."));
-});
-
-adminApp.get("/campanas", async (c) => {
-  const q: Record<string, string | undefined> = {
-    ok: c.req.query("ok"),
-    err: c.req.query("err"),
-    ff: c.req.query("ff"),
-    tp: c.req.query("tp"),
-    dup: c.req.query("dup"),
-    quota: c.req.query("quota"),
-    fail: c.req.query("fail"),
-  };
-  return c.html(await renderCampanas(c.env, q));
-});
-
-adminApp.post("/campanas/send", async (c) => {
-  const form = await c.req.formData();
-  const segmentId = String(form.get("segment") ?? "");
-  const campaignKey = String(form.get("campaign_key") ?? "").trim();
-  const freeformText = String(form.get("freeform_text") ?? "").trim();
-  const templateSid = String(form.get("template_sid") ?? "").trim();
-  const varsRaw = String(form.get("template_vars") ?? "").trim();
-  if (!segmentId || !campaignKey || (!freeformText && !templateSid)) {
-    return c.redirect("/admin/campanas?err=" + encodeURIComponent("Falta el segmento, el nombre de campaña, o un mensaje/plantilla."));
-  }
-  let variables: Record<string, string> | undefined;
-  if (varsRaw) {
-    try {
-      variables = JSON.parse(varsRaw);
-    } catch {
-      return c.redirect("/admin/campanas?err=" + encodeURIComponent("Las variables no son JSON válido."));
-    }
-  }
-  // El body de la plantilla viaja al historial de cada conversación — sin él,
-  // el agente no sabría qué se le preguntó al cliente cuando responda.
-  let templateBody: string | undefined;
-  if (templateSid) {
-    const { listContentTemplates } = await import("../campaigns");
-    const tpl = (await listContentTemplates(c.env).catch(() => [])).find((t) => t.sid === templateSid);
-    templateBody = tpl?.body || undefined;
-  }
-  const result = await sendCampaign(c.env, {
-    segmentId,
-    campaignKey,
-    freeformText: freeformText || undefined,
-    template: templateSid ? { sid: templateSid, variables, body: templateBody } : undefined,
-  });
-  const q = new URLSearchParams({
-    ok: "1",
-    ff: String(result.sentFreeform),
-    tp: String(result.sentTemplate),
-    dup: String(result.skippedDuplicate),
-    quota: String(result.skippedQuota),
-    fail: String(result.failed),
-  });
-  return c.redirect("/admin/campanas?" + q.toString());
 });
 
 adminApp.get("/config", async (c) => {

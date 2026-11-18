@@ -13,7 +13,6 @@ export interface Env {
   // Vars (member-set)
   BOT_NAME: string;
   PEER_BOTS?: string; // JSON [{name,url}] — otras instancias para el selector de proyectos
-  WA_DAILY_TEMPLATE_CAP?: string; // tope diario de plantillas HSM (default 250 — tier 1 de Meta)
   BUSINESS_NAME: string;
   BUSINESS_TIMEZONE?: string;
   BOT_LANGUAGE: string;

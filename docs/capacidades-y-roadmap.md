@@ -29,12 +29,9 @@ Este documento detalla todas las funcionalidades activas que componen **gradIA c
 | **CRM / Panel Admin** | Bandeja de Conversaciones (`/admin/conversations`) | ✅ | Hilo en vivo con polling HTMX, filtros y envío manual. |
 | **CRM / Panel Admin** | Gestión de Prospectos (`/admin/leads`) | ✅ | Seguimiento de estados: nuevo, contactado, vendido o perdido. |
 | **CRM / Panel Admin** | Mesa de Ayuda (`/admin/tickets`) | ✅ | Registro y resolución de incidencias generadas por handoff. |
-| **CRM / Panel Admin** | Módulo de Campañas (`/admin/campanas`) | ✅ | Difusiones segmentadas respetando la ventana de 24h y plantillas. |
 | **CRM / Panel Admin** | Editor de Base de Conocimiento (`/admin/kb`) | ✅ | Carga, edición y reindexación directa de documentos y FAQs. |
 | **CRM / Panel Admin** | Centro de Mejoras (`/admin/mejoras`) | ✅ | Sugerencias autónomas basadas en dudas no resueltas (Flywheel). |
 | **CRM / Panel Admin** | Configuración Visual (`/admin/config`) | ✅ | Ajuste sin código de tono, velocidad, estilo y modelo. |
-| **CRM / Panel Admin** | Estadísticas y Heatmap (`/admin/stats`) | ✅ | Gráficas diarias y mapa de calor de horarios con mayor demanda. |
-| **CRM / Panel Admin** | Auditoría de Costes (`/admin/costs`) | ✅ | Estimación de gasto de tokens por modelo utilizado. |
 | **Especialización** | Giros Verticales a Medida (14 Nichos) | ❌ | Paneles, flujos y herramientas dedicadas por tipo de negocio. |
 | **Arquitectura** | Modo Agencia (Multi-tenant) | ❌ | Switcher centralizado para gestionar y revender a múltiples clientes. |
 | **Automatización** | Comando `/mantenimiento` | ❌ | Diagnóstico integral, purga forzada y reconstrucción de índices. |
@@ -188,18 +185,12 @@ El panel administrativo es un cuadro de mando integral con tema visual retro-ter
    - CRM visual para prospectos comerciales. Permite clasificar el embudo en: *Nuevo*, *Contactado*, *Vendido* o *Perdido*, con notas y fecha de actualización.
 4. **Mesa de Ayuda y Tickets (`/admin/tickets`):**
    - Bandeja de incidentes reportados por clientes o por el Watchdog, con acceso directo al historial del problema para su resolución.
-5. **Módulo de Campañas (`/admin/campanas`):**
-   - Plataforma de reenganche masivo. Discrimina automáticamente a los clientes que están dentro de la ventana de 24 horas (mensajes gratuitos) y gestiona el envío de plantillas oficiales para los que están fuera.
-6. **Base de Conocimiento (`/admin/kb`):**
+5. **Base de Conocimiento (`/admin/kb`):**
    - Gestor de artículos, preguntas frecuentes y catálogos. Permite actualizar la información y reindexar los vectores en Vectorize con un solo clic.
-7. **Centro de Mejoras Continuas (`/admin/mejoras`):**
+6. **Centro de Mejoras Continuas (`/admin/mejoras`):**
    - Interfaz del *Flywheel*. Revisa dudas reales que los clientes tuvieron y que el bot no pudo resolver, proponiendo textos de respuesta para agregarlos a la base de conocimiento con aprobación del dueño.
 8. **Configuración Visual (`/admin/config`):**
    - Control total de la personalidad del bot sin tocar código: tono (Cálido, Formal, Divertido), velocidad de respuesta, partición de burbujas de texto y selección de modelo de IA.
-9. **Estadísticas y Análisis de Calidad (`/admin/stats` y `/admin/insights`):**
-   - Gráficas de tendencia de tráfico por día, mapas de calor por hora y desglose de resolución de conversaciones generado por IA.
-10. **Monitoreo de Costes (`/admin/costs`):**
-    - Métricas de consumo de tokens de entrada, salida y tokens en caché para un control financiero riguroso.
 
 ---
 

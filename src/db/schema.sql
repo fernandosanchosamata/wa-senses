@@ -191,18 +191,6 @@ CREATE TABLE IF NOT EXISTS conv_labels (
 );
 CREATE INDEX IF NOT EXISTS idx_conv_labels_interest ON conv_labels(interest);
 
--- Envíos de campañas (free-form dentro de ventana / plantilla HSM fuera)
--- El UNIQUE es el candado anti-doble-envío por campaña
-CREATE TABLE IF NOT EXISTS template_sends (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  campaign_key TEXT NOT NULL,
-  conversation_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  template_sid TEXT,
-  sent_at INTEGER NOT NULL,
-  UNIQUE (campaign_key, conversation_id)
-);
-CREATE INDEX IF NOT EXISTS idx_template_sends_time ON template_sends(sent_at);
 CREATE TABLE IF NOT EXISTS notification_events (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
