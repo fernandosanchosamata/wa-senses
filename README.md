@@ -79,9 +79,9 @@ pnpm dev
 
 Ejecuta la copia solo si `.dev.vars` no existe, para conservar tus valores.
 El archivo está ignorado por Git: no incluyas claves reales en la plantilla ni en
-la bitácora. Los scripts `pnpm status` y `pnpm check:status` también pueden leer
-`.dev.vars` para consultar servicios remotos; ejecutar desde localhost no implica
-que todas las llamadas o recursos usados sean locales.
+la bitácora. El checklist actual `pnpm status` / `pnpm check:status` no carga
+`.dev.vars`; con `--remote` usa Wrangler y la URL de `wrangler.toml` para consultar
+servicios remotos. Ver [índice de scripts](scripts/README.md).
 
 En producción, el Worker utiliza las variables desplegadas desde `wrangler.toml`,
 los secretos guardados en Cloudflare y los ajustes del panel almacenados en D1.

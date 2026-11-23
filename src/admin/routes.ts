@@ -135,6 +135,7 @@ adminApp.get("/kb", async (c) =>
   c.html(
     await renderKbList(c.env, {
       saved: c.req.query("saved") === "1",
+      contextSaved: c.req.query("context_saved") === "1",
       deleted: c.req.query("deleted") === "1",
       reindexed: c.req.query("reindexed") ?? undefined,
     }),
@@ -142,6 +143,17 @@ adminApp.get("/kb", async (c) =>
 );
 
 adminApp.get("/kb/new", (c) => c.html(renderKbEditor(null, c.env)));
+
+adminApp.post("/kb/context", async (c) => {
+  const origin = c.req.header("Origin");
+  if (origin && origin !== new URL(c.req.url).origin) return c.text("Origen no permitido", 403);
+  const form = await c.req.formData();
+  if (!form.has(SETTING_KEYS.businessContext)) return c.text("Falta el contexto del negocio", 400);
+  await new SettingsRepo(new Db(c.env.DB)).set(
+    SETTING_KEYS.businessContext, String(form.get(SETTING_KEYS.businessContext)).trim(),
+  );
+  return c.redirect("/admin/kb?context_saved=1#business-context");
+});
 
 // Authenticated, read-only diagnostic: real retrieval + configured model, no customer send.
 adminApp.post("/kb/test", async (c) => {
@@ -222,7 +234,8 @@ adminApp.get("/kb/:id/edit", async (c) => {
 adminApp.post("/kb/save", async (c) => {
   const form = await c.req.formData();
   const title = String(form.get("title") ?? "").trim().slice(0, 200);
-  const content = String(form.get("content") ?? "").trim().slice(0, MAX_DOC_CHARS);
+  const content = String(form.get("content") ?? "").trim();
+  if (content.length > MAX_DOC_CHARS) return c.text(`El documento supera el máximo de ${MAX_DOC_CHARS} caracteres. Divide el contenido en varios documentos.`, 400);
   if (!title || !content) return c.redirect("/admin/kb");
 
   const id = String(form.get("id") ?? "").trim() || crypto.randomUUID();

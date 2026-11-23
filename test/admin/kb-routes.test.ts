@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createTestMiniflare } from "../helpers/miniflareSetup";
 import { adminApp } from "../../src/admin/routes";
 import { Db } from "../../src/db/client";
-import { KbDocsRepo } from "../../src/kb/docs";
+import { KbDocsRepo, MAX_DOC_CHARS } from "../../src/kb/docs";
 import { SettingsRepo, SETTING_KEYS } from "../../src/db/settings";
 import type { Env } from "../../src/env";
 
@@ -83,6 +83,35 @@ describe("KB tab", () => {
     expect(kbUpsert).toHaveBeenCalledTimes(1);
     const vectors = kbUpsert.mock.calls[0][0] as any[];
     expect(vectors[0].metadata.content).toContain("Abrimos 9-7");
+  });
+
+  it("saves essential context separately without indexing or replacing the manual prompt", async () => {
+    const settings = new SettingsRepo(new Db(env.DB));
+    await settings.set(SETTING_KEYS.systemPromptOverride, "Prompt manual existente");
+    const res = await adminApp.request("/kb/context", {
+      method: "POST", headers: FORM,
+      body: new URLSearchParams({ business_context: "  Somos Senses.  " }),
+    }, env);
+    expect(res.status).toBe(302);
+    expect(await settings.get(SETTING_KEYS.businessContext)).toBe("Somos Senses.");
+    expect(await settings.get(SETTING_KEYS.systemPromptOverride)).toBe("Prompt manual existente");
+    expect(kbUpsert).not.toHaveBeenCalled();
+    const html = await (await adminApp.request("/kb", { headers: AUTH }, env)).text();
+    expect(html).toContain("Contexto esencial del negocio");
+    expect(html).toContain("Somos Senses.");
+    expect(html).toContain("Tienes un prompt manual activo");
+  });
+
+  it("rejects oversized edits without truncating or modifying the saved document", async () => {
+    await repo.upsert({ id: "existing", title: "Original", content: "Conservar" });
+    const res = await adminApp.request("/kb/save", {
+      method: "POST", headers: FORM,
+      body: new URLSearchParams({ id: "existing", title: "Cambio", content: "x".repeat(MAX_DOC_CHARS + 1) }),
+    }, env);
+    expect(res.status).toBe(400);
+    expect((await repo.getById("existing"))?.content).toBe("Conservar");
+    expect(kbUpsert).not.toHaveBeenCalled();
+    expect(kbDelete).not.toHaveBeenCalled();
   });
 
   it("editing keeps the same id (hidden field) and re-indexes", async () => {

@@ -5,7 +5,6 @@
 // textareas with clear labels (no jargon). The form POSTs to /admin/config.
 import type { Env } from "../../env";
 import { SETTING_KEYS } from "../../db/settings";
-import { renderBusinessContext } from "../../businessContext";
 import { renderLlmSection } from "./llm-config";
 import { renderIdentitySection } from "./identity-config";
 import {
@@ -180,18 +179,11 @@ export function renderConfig(
       <!-- Free-text settings -->
       <div class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:20px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
         <div style="display:flex;flex-direction:column;gap:3px;border-bottom:1px solid #f1f5f9;padding-bottom:14px">
-          <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Ajustes generales e información</h3>
-          <p class="text-slate-500 text-[12px] m-0">Datos del negocio, personalidad y palabras clave de escalado humano.</p>
+          <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Ajustes generales</h3>
+          <p class="text-slate-500 text-[12px] m-0">Personalidad y palabras clave de escalado humano. El contexto del negocio se edita en Conocimiento.</p>
         </div>
 
-        ${renderTextArea({
-          name: SETTING_KEYS.businessContext,
-          label: "Información del negocio",
-          help: "Horarios, servicios, precios, ubicación. El bot responde con esto. Editable en vivo — se aplica al guardar, sin re-desplegar.",
-          value: settings[SETTING_KEYS.businessContext] || renderBusinessContext(),
-          placeholder: "Ej. Abrimos lunes a sábado de 9 a 7. Corte $150, barba $100. Estamos en Av. Reforma 123.",
-          rows: 6,
-        })}
+        <a href="/admin/kb#business-context" class="text-[12px]">Editar contexto esencial del negocio →</a>
 
         ${renderTextArea({
           name: SETTING_KEYS.systemPromptOverride,

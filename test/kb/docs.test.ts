@@ -15,6 +15,7 @@ import {
   reindexAll,
   FIXTURE_CHUNKS,
   MAX_CHUNKS,
+  MAX_DOC_CHARS,
 } from "../../src/kb/docs";
 import type { Env } from "../../src/env";
 
@@ -53,9 +54,29 @@ describe("chunkContent", () => {
     for (const c of chunks) expect(c.length).toBeLessThanOrEqual(1200);
   });
 
-  it("hard-splits a single oversized paragraph and caps total chunks", () => {
-    const chunks = chunkContent("y".repeat(40_000));
-    expect(chunks.length).toBe(MAX_CHUNKS);
+  it("hard-splits a paragraph without losing content", () => {
+    const content = "y".repeat(MAX_DOC_CHARS);
+    const chunks = chunkContent(content);
+    expect(chunks.join("")).toBe(content);
+    expect(chunks.every(chunk => chunk.length <= 1200)).toBe(true);
+  });
+
+  it("preserves every paragraph in an allowed doc requiring more than 24 chunks", () => {
+    const paragraphs = Array.from({ length: 30 }, (_, i) => `${i}:` + "x".repeat(700));
+    const content = paragraphs.join("\n\n");
+    expect(content.length).toBeLessThan(MAX_DOC_CHARS);
+    const chunks = chunkContent(content);
+    expect(chunks.length).toBeGreaterThan(24);
+    expect(chunks.join("\n\n")).toBe(content);
+    expect(chunks.length).toBeLessThanOrEqual(MAX_CHUNKS);
+  });
+
+  it("keeps oversized-paragraph tails within the vector cleanup range", () => {
+    const content = Array(19).fill("x".repeat(1201)).join("\n\n");
+    const chunks = chunkContent(content);
+    expect(content.length).toBeLessThan(MAX_DOC_CHARS);
+    expect(chunks.join("")).toBe(content.replace(/\n/g, ""));
+    expect(chunks.length).toBeLessThanOrEqual(MAX_CHUNKS);
   });
 });
 
@@ -96,6 +117,17 @@ describe("KbDocsRepo + vector lifecycle", () => {
     expect(kbDelete).toHaveBeenCalledWith(
       expect.arrayContaining(["dash:gone#0", `dash:gone#${MAX_CHUNKS - 1}`]),
     );
+  });
+
+  it("indexes the last paragraph beyond the old 24-vector limit and cleans it up", async () => {
+    const content = Array.from({ length: 30 }, (_, i) => `${i}:` + "x".repeat(700)).join("\n\n");
+    await indexDoc(env, { id: "long", title: "Servicios", content, updated_at: 0 });
+    const vectors = kbUpsert.mock.calls.flatMap(call => call[0] as any[]);
+    expect(vectors).toHaveLength(30);
+    expect(vectors[29].metadata.content).toContain("29:");
+    kbDelete.mockClear();
+    await indexDoc(env, { id: "long", title: "Servicios", content: "Resumen nuevo", updated_at: 1 });
+    expect(kbDelete).toHaveBeenCalledWith(expect.arrayContaining(["dash:long#29"]));
   });
 
   it("reindexAll combines repo fixtures with dashboard docs", async () => {

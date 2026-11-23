@@ -7,6 +7,8 @@ import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { KbDocsRepo, FIXTURE_CHUNKS, MAX_DOC_CHARS, chunkContent, type KbDoc } from "../../kb/docs";
 import { layout } from "./layout";
+import { SettingsRepo, SETTING_KEYS } from "../../db/settings";
+import { renderBusinessContext } from "../../businessContext";
 
 function esc(s: string): string {
   return s.replace(
@@ -33,17 +35,21 @@ function banner(tone: "ok" | "bad" | "neutral", text: string): string {
 
 export async function renderKbList(
   env: Env,
-  flash?: { saved?: boolean; deleted?: boolean; reindexed?: string },
+  flash?: { saved?: boolean; contextSaved?: boolean; deleted?: boolean; reindexed?: string },
 ): Promise<string> {
   const docs = await new KbDocsRepo(new Db(env.DB)).list();
+  const settings = await new SettingsRepo(new Db(env.DB)).all();
+  const businessContext = settings[SETTING_KEYS.businessContext]?.trim() || renderBusinessContext();
 
   const bannerHtml = flash?.saved
     ? banner("ok", "✓ Guardado e indexado — el bot ya puede usarlo.")
-    : flash?.deleted
-      ? banner("neutral", "Documento eliminado (también del índice del bot).")
-      : flash?.reindexed
-        ? banner("ok", `✓ Reindexado: ${esc(flash.reindexed)} fragmentos actualizados.`)
-        : "";
+    : flash?.contextSaved
+      ? banner("ok", "✓ Contexto esencial guardado.")
+      : flash?.deleted
+        ? banner("neutral", "Documento eliminado (también del índice del bot).")
+        : flash?.reindexed
+          ? banner("ok", `✓ Reindexado: ${esc(flash.reindexed)} fragmentos actualizados.`)
+          : "";
 
   const rows = docs.length
     ? docs
@@ -72,7 +78,7 @@ export async function renderKbList(
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px">
       <div>
         <h2 class="font-display font-semibold text-[15px] text-cream">📚 Conocimiento del bot</h2>
-        <p class="text-muted text-[12.5px]" style="margin-top:2px">Lo que tu bot sabe del negocio. Cada documento se indexa al guardar y el bot lo usa de inmediato.</p>
+        <p class="text-muted text-[12.5px]" style="margin-top:2px">El resumen esencial y los documentos que tu bot consulta para responder.</p>
       </div>
       <a href="/admin/kb/new" class="bigbtn font-display font-bold text-[12.5px] cursor-pointer"
          style="margin-left:auto;background:var(--accent);border:1px solid var(--accent);color:#1a1206;box-shadow:3px 3px 0 var(--linelit);padding:9px 16px;display:flex;align-items:center;gap:8px;white-space:nowrap">
@@ -80,6 +86,15 @@ export async function renderKbList(
       </a>
     </div>
 
+    <form id="business-context" method="POST" action="/admin/kb/context" class="bg-panel border border-line" style="margin-bottom:20px;padding:20px;display:flex;flex-direction:column;gap:10px">
+      <label for="business_context" class="font-display font-semibold text-[14px] text-cream">Contexto esencial del negocio</label>
+      <p class="text-muted text-[12px]">Resumen breve que se incluye siempre en el prompt automático. Usa los documentos para servicios, tarifas, políticas y detalles; evita duplicar información.</p>
+      ${settings[SETTING_KEYS.systemPromptOverride]?.trim() ? banner("neutral", "Tienes un prompt manual activo: este contexto se guarda, pero solo se incorpora automáticamente al volver al prompt automático en Mi Agente.") : ""}
+      <textarea id="business_context" name="business_context" rows="6" style="background:var(--bg);border:1px solid var(--line);color:var(--cream);padding:10px 12px;font-size:12.5px;resize:vertical">${esc(businessContext)}</textarea>
+      <button type="submit" style="align-self:flex-start;background:var(--panel2);border:1px solid var(--line);color:var(--cream);padding:8px 14px;cursor:pointer">Guardar contexto esencial</button>
+    </form>
+
+    <h3 class="font-display font-semibold text-[14px] text-cream" style="margin-bottom:8px">Documentos del negocio</h3>
     <div class="bg-panel border border-line" style="margin-bottom:16px;overflow:hidden">
       ${rows}
     </div>

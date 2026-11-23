@@ -22,10 +22,13 @@ export interface KbDoc {
   updated_at: number;
 }
 
-/** Max content length per doc — bounds the chunk count (≤ MAX_CHUNKS). */
+/** Maximum dashboard document size; enforced before saving. */
 export const MAX_DOC_CHARS = 24_000;
 const CHUNK_CHARS = 1_200;
-export const MAX_CHUNKS = 24;
+// Conservative cleanup range for every allowed document, including short tails
+// of oversized paragraphs. Paragraph packing can leave chunks about half full.
+// This is only used for deleting vector IDs, never for truncating content.
+export const MAX_CHUNKS = Math.ceil(MAX_DOC_CHARS / (CHUNK_CHARS / 2 - 1)) + 1;
 
 export const FIXTURE_CHUNKS = kbFixtures as KbChunk[];
 
@@ -73,7 +76,7 @@ export function chunkContent(content: string): string[] {
     current = current ? `${current}\n\n${p}` : p;
   }
   push();
-  return chunks.slice(0, MAX_CHUNKS);
+  return chunks;
 }
 
 function vectorIds(docId: string): string[] {
