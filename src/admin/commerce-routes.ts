@@ -4,6 +4,7 @@ import { adminAuth } from './auth';
 import { layout } from './views/layout';
 import { CommerceRepo, economicBlock, money, type Offer, type Payment } from '../commerce/repo';
 import { SettingsRepo } from '../db/settings';
+import type { Receipt } from '../commerce/receipts';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const inputStyle='width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg);color:var(--cream)';
@@ -43,8 +44,9 @@ commerceAdmin.get('/',async c=>{
   ${area('commercial_terms','Condiciones generales de contratación',settings.commercial_terms)}
   <p>Estas condiciones sirven como plantilla para cada tarifa. Se conserva la versión aceptada en cada cotización.</p>
   ${area('commercial_payment_instructions','Instrucciones oficiales de pago: medio, destinatario y cómo identificar la operación',settings.commercial_payment_instructions)}
+  ${field('commercial_payment_recipient','Nombre del destinatario esperado (para comparar con las capturas)',settings.commercial_payment_recipient)}
   ${area('senses_safety_message','Mensaje de seguridad: recursos y responsables confirmados por SENSES',settings.senses_safety_message)}
-  <p>No incluyas claves, contraseñas ni promesas de atención inmediata. La verificación de pago se realiza en Caja, no por lectura de comprobantes.</p>
+  <p>No incluyas claves, contraseñas ni promesas de atención inmediata. Las capturas y sus datos se guardan en Caja y coordinación para revisión humana.</p>
   <button class="bigbtn" style="${buttonStyle}">Guardar condiciones e instrucciones</button></form>
   <section style="${card}"><h3 style="font-weight:600">Contexto y conocimiento</h3><p>El resumen del negocio y los documentos explicativos se escriben o pegan como texto en Conocimiento. Las reglas de comportamiento se editan en Mi Agente → Flujo → Agente → Instrucciones.</p><a href="/admin/kb">Editar contexto y documentos de conocimiento</a><a href="/admin/agente">Editar instrucciones del agente</a></section>`;
   return c.html(layout({title:'Servicios y tarifas',activeTab:'commercial',body,env:c.env}));
@@ -81,21 +83,32 @@ commerceAdmin.post('/save',async c=>{
   await new CommerceRepo(c.env).save(offer);return c.redirect('/admin/commercial?saved=1');
 });
 commerceAdmin.post('/settings',async c=>{
-  const f=await c.req.formData();await new SettingsRepo(new CommerceRepo(c.env).db).setMany({...Object.fromEntries(['commercial_terms','commercial_payment_instructions','senses_safety_message'].map(k=>[k,value(f,k).slice(0,12000)])),senses_commercial_enabled:f.has('senses_commercial_enabled')?'1':'0'});
+  const f=await c.req.formData();await new SettingsRepo(new CommerceRepo(c.env).db).setMany({...Object.fromEntries(['commercial_terms','commercial_payment_instructions','senses_safety_message','commercial_payment_recipient'].map(k=>[k,value(f,k).slice(0,12000)])),senses_commercial_enabled:f.has('senses_commercial_enabled')?'1':'0'});
   return c.redirect('/admin/commercial?saved=1');
 });
 
 commerceAdmin.get('/payments',async c=>{
   const repo=new CommerceRepo(c.env);
+  const receipts=await repo.db.all<Receipt>('SELECT * FROM payment_receipts ORDER BY created_at DESC LIMIT 100');
+  const receiptCards=receipts.map(r=>`<section style="${card}"><h3 style="font-weight:600">Comprobante pendiente de revisión</h3><a href="/admin/conversations/${encodeURIComponent(r.conversation_id)}">Ver conversación</a><a href="/admin/commercial/receipt/${encodeURIComponent(r.id)}/image" target="_blank" rel="noopener">Abrir captura guardada</a><p>Monto: ${r.amount_minor===null?'No legible':esc(money(r.amount_minor))} · Moneda: ${esc(r.currency||'No legible')}</p><p>Destino: ${esc(r.recipient||'No legible')} · Fecha: ${esc(r.paid_date||'No legible')} · Hora: ${esc(r.paid_time||'No legible')}</p><p>Operación: ${esc(r.operation||'No legible')} · Medio: ${esc(r.method||'No legible')}</p><p>Solicitud asociada: ${esc(r.payment_id||'Sin solicitud pendiente')}</p><p>Datos extraídos por IA, sin verificar. Compara con la imagen antes de confirmar el pago.</p>${(JSON.parse(r.issues) as string[]).map(i=>`<p style="color:var(--bad)">${esc(i)}</p>`).join('')}</section>`).join('');
   const payments=await repo.db.all<Payment & {snapshot:string}>('SELECT p.*,q.snapshot FROM commercial_payments p JOIN commercial_quotes q ON q.id=p.quote_id ORDER BY p.created_at DESC LIMIT 100');
   let rows='';
   for(const p of payments){const snap=JSON.parse(p.snapshot) as {name:string;category:string;priceMinor:number;balanceMinor:number};
     const coordination=await repo.db.first<{status:string;professional:string|null;appointment_at:string|null;appointment_zone:string|null}>('SELECT * FROM commercial_coordination WHERE payment_id=?',[p.id]);
     rows+=`<section style="${card}"><h3 style="font-weight:600">${esc(snap.name)} · ${esc(snap.category)}</h3><a href="/admin/conversations/${encodeURIComponent(p.conversation_id)}">Ver conversación</a><p>Total ${esc(money(snap.priceMinor))} · Adelanto ${esc(money(p.amount_minor))} · Saldo ${esc(money(snap.balanceMinor))}</p><p>Pago: ${esc(p.status)} · ${esc(p.id)}</p>
-    ${p.status!=='verified'?`<form method="post" action="/admin/commercial/verify" style="display:grid;gap:10px"><input type="hidden" name="id" value="${esc(p.id)}">${field('reference','Referencia financiera comprobada por Caja','')}${field('actor','Nombre del responsable que verificó la transacción','')}<label><input type="checkbox" name="checked" required> He comprobado el importe y la moneda en una fuente financiera autorizada; no solo en una captura.</label><button class="bigbtn" style="${buttonStyle}">Verificar adelanto y crear coordinación</button></form>`:`<p>Referencia ${esc(p.reference)} · Verificó ${esc(p.verified_by)}</p><p>Coordinación: ${esc(coordination?.status??'pending')} ${esc(coordination?.professional)} ${esc(coordination?.appointment_at)} ${esc(coordination?.appointment_zone)}</p>
+    ${p.status!=='verified'?`<form method="post" action="/admin/commercial/verify" style="display:grid;gap:10px"><input type="hidden" name="id" value="${esc(p.id)}">${field('reference','Referencia financiera comprobada por Caja','')}${field('actor','Nombre del responsable que verificó la transacción','')}<label><input type="checkbox" name="checked" required> He revisado el comprobante, importe, moneda, destinatario, fecha y operación, y confirmo el pago bajo mi responsabilidad.</label><button class="bigbtn" style="${buttonStyle}">Verificar adelanto y crear coordinación</button></form>`:`<p>Referencia ${esc(p.reference)} · Verificó ${esc(p.verified_by)}</p><p>Coordinación: ${esc(coordination?.status??'pending')} ${esc(coordination?.professional)} ${esc(coordination?.appointment_at)} ${esc(coordination?.appointment_zone)}</p>
     <form method="post" action="/admin/commercial/coordinate" style="display:grid;gap:10px"><input type="hidden" name="id" value="${esc(p.id)}">${field('professional','Profesional confirmado en agenda',coordination?.professional)}${field('appointment_at','Fecha y hora acordadas',coordination?.appointment_at,'datetime-local')}${field('zone','Zona horaria de la cita',coordination?.appointment_zone||'America/Lima')}<label><input type="checkbox" name="checked" required> La cita ya fue registrada en la agenda oficial y aceptada por el usuario.</label><button class="bigbtn" style="${buttonStyle}">Registrar cita confirmada</button></form>`}</section>`;
   }
-  return c.html(layout({title:'Caja y coordinación',activeTab:'commercial',env:c.env,body:`<a href="/admin/commercial">← Servicios y tarifas</a><h2 style="font-size:20px;font-weight:700;margin:16px 0">Caja y coordinación humana</h2><p style="margin-bottom:16px">Un pago verificado crea una tarea; no confirma automáticamente una cita. Cambios, cancelaciones, devoluciones y fraccionamientos se gestionan por el equipo humano.</p>${rows||'<p>Aún no hay solicitudes de pago.</p>'}`}));
+  return c.html(layout({title:'Caja y coordinación',activeTab:'commercial',env:c.env,body:`<a href="/admin/commercial">← Servicios y tarifas</a><h2 style="font-size:20px;font-weight:700;margin:16px 0">Caja y coordinación humana</h2><p style="margin-bottom:16px">Un pago verificado crea una tarea; no confirma automáticamente una cita. Cambios, cancelaciones, devoluciones y fraccionamientos se gestionan por el equipo humano.</p><h3 style="font-weight:600;margin-bottom:12px">Comprobantes recibidos</h3>${receiptCards||'<p style="margin-bottom:20px">Aún no hay comprobantes guardados.</p>'}<h3 style="font-weight:600;margin-bottom:12px">Solicitudes de pago</h3>${rows||'<p>Aún no hay solicitudes de pago.</p>'}`}));
+});
+commerceAdmin.get('/receipt/:id/image',async c=>{
+  const repo=new CommerceRepo(c.env),r=await repo.db.first<Receipt>('SELECT * FROM payment_receipts WHERE id=?',[c.req.param('id')]);
+  if(!r)return c.text('Comprobante no encontrado',404);
+  const parts=await repo.db.all<{bytes:number[]}>('SELECT bytes FROM payment_receipt_images WHERE receipt_id=? ORDER BY part',[r.id]);
+  const bytes=new Uint8Array(r.byte_size);let offset=0;
+  for(const part of parts){const chunk=new Uint8Array(part.bytes);bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  if(offset!==r.byte_size)return c.text('No se pudo recuperar la captura completa',500);
+  return new Response(bytes,{headers:{'Content-Type':r.media_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}});
 });
 commerceAdmin.post('/verify',async c=>{
   const f=await c.req.formData();if(!f.has('checked'))return c.text('Confirma la comprobación financiera',400);

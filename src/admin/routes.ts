@@ -154,6 +154,7 @@ adminApp.post("/kb/context", async (c) => {
   await new SettingsRepo(new Db(c.env.DB)).set(
     SETTING_KEYS.businessContext, String(form.get(SETTING_KEYS.businessContext)).trim(),
   );
+  if(c.req.header('HX-Request')==='true')return c.html('<span style="display:inline-block;padding:10px 14px;border-radius:8px;background:#ecfdf5;border:1px solid #86efac;color:#166534">✓ Contexto esencial guardado.</span>');
   return c.redirect("/admin/kb?context_saved=1#business-context");
 });
 

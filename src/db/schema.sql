@@ -40,6 +40,33 @@ CREATE TABLE IF NOT EXISTS commercial_payments (
   verified_at INTEGER,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS payment_receipts (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  image_index INTEGER NOT NULL,
+  payment_id TEXT,
+  media_type TEXT NOT NULL,
+  byte_size INTEGER NOT NULL,
+  amount_minor INTEGER,
+  currency TEXT,
+  recipient TEXT,
+  paid_date TEXT,
+  paid_time TEXT,
+  operation TEXT,
+  method TEXT,
+  issues TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending_review',
+  created_at INTEGER NOT NULL,
+  UNIQUE(message_id,image_index)
+);
+CREATE INDEX IF NOT EXISTS idx_receipts_conversation ON payment_receipts(conversation_id,created_at);
+CREATE TABLE IF NOT EXISTS payment_receipt_images (
+  receipt_id TEXT NOT NULL,
+  part INTEGER NOT NULL,
+  bytes BLOB NOT NULL,
+  PRIMARY KEY(receipt_id,part)
+);
 CREATE TABLE IF NOT EXISTS commercial_coordination (
   payment_id TEXT PRIMARY KEY,
   conversation_id TEXT NOT NULL,

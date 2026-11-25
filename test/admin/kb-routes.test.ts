@@ -53,6 +53,16 @@ beforeEach(async () => {
 });
 
 describe("KB tab", () => {
+  it('saves context through HTMX with inline confirmation and no redirect',async()=>{
+    const res=await adminApp.request('/kb/context',{method:'POST',headers:{...FORM,'HX-Request':'true'},body:new URLSearchParams({business_context:'Contexto sin recarga'})},env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('location')).toBeNull();
+    expect(await res.text()).toContain('Contexto esencial guardado');
+    expect(await new SettingsRepo(new Db(env.DB)).get(SETTING_KEYS.businessContext)).toBe('Contexto sin recarga');
+    const html=await (await adminApp.request('/kb',{headers:AUTH},env)).text();
+    expect(html).toContain('hx-target="#context-save-status"');
+    expect(html).toContain('aria-live="polite"');
+  });
   it("renders the list (empty state)", async () => {
     const res = await adminApp.request("/kb", { headers: AUTH }, env);
     expect(res.status).toBe(200);

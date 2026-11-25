@@ -8,6 +8,7 @@ import { sensesGuard } from '../../src/commerce/guard';
 import { adminApp } from '../../src/admin/routes';
 import type { Env } from '../../src/env';
 import { resolveAgentConfig } from '../../src/settings-loader';
+import { saveReceipt,type Receipt } from '../../src/commerce/receipts';
 
 let mf:Awaited<ReturnType<typeof createTestMiniflare>>,env:Env,repo:CommerceRepo,conv:string;
 const offer:Omit<Offer,'updated_at'>={id:'test',name:'Consulta regular',category:'Junior',description:'Consulta individual',modality:'Presencial',sessions:1,includes_report:0,price_minor:8000,advance_minor:2000,terms:'La fecha se confirma por coordinación humana.',source:'Test',active:1,conflict:0,valid_until:null};
@@ -15,7 +16,7 @@ const auth={Authorization:'Basic '+Buffer.from('admin:secret123').toString('base
 beforeAll(async()=>{mf=await createTestMiniflare();env={DB:await mf.getD1Database('DB'),BOT_NAME:'Asistente',BUSINESS_NAME:'Senses',BOT_TIER:'pro',BOT_LANGUAGE:'es',BUFFER_SECONDS:'8',DASHBOARD_PASSWORD:'secret123',KB:{deleteByIds:vi.fn(),upsert:vi.fn()},AI:{run:vi.fn(async()=>({data:[[0.1]]}))}} as unknown as Env;repo=new CommerceRepo(env);});
 afterAll(async()=>{await mf.dispose();});
 beforeEach(async()=>{
-  for(const table of ['commercial_coordination','commercial_payments','commercial_quotes','commercial_offers','communication_preferences','notification_jobs','notification_events','tickets','leads','messages','settings'])await repo.db.run(`DELETE FROM ${table}`);
+  for(const table of ['payment_receipt_images','payment_receipts','commercial_coordination','commercial_payments','commercial_quotes','commercial_offers','communication_preferences','notification_jobs','notification_events','tickets','leads','messages','settings'])await repo.db.run(`DELETE FROM ${table}`);
   conv=(await new ConversationsRepo(repo.db).getOrCreate('zernio','51900000000','Test')).id;
   await repo.save(offer);
 });
@@ -29,6 +30,42 @@ async function acceptedRequest(){
   return {q,p:await repo.accept(conv,(q as any).quoteId)};
 }
 describe('Senses commercial lifecycle',()=>{
+  it('archives the screenshot atomically, preserves visible fields and never verifies payment',async()=>{
+    const {p}=await acceptedRequest();
+    await new SettingsRepo(repo.db).set('commercial_payment_recipient','Senses Psicologos');
+    const messageId=await new MessagesRepo(repo.db).append(conv,'user','Captura de Yape');
+    const bytes=new Uint8Array(270000);bytes.set([137,80,78,71,13,10,26,10]);
+    const context={messageId,images:[{image:bytes,mediaType:'image/png'}]};
+    const fields={imageIndex:0,amount:20,currency:'PEN' as const,recipient:'Senses',date:'2026-11-25',time:'10:30',operation:'YAPE1234',method:'Yape'};
+    const result=await saveReceipt(env,conv,context,fields);
+    expect(result).toMatchObject({status:'pending_review',issues:[]});
+    const receipt=(await repo.db.first<Receipt>('SELECT * FROM payment_receipts WHERE id=?',[(result as any).receiptId]))!;
+    expect(receipt).toMatchObject({amount_minor:2000,recipient:'Senses',operation:'YAPE1234',method:'Yape',payment_id:(p as any).paymentId});
+    expect(await repo.paymentStatus(conv,(p as any).paymentId)).toMatchObject({status:'pending'});
+    expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(0);
+    expect(await saveReceipt(env,conv,context,{...fields,amount:999})).toMatchObject({receiptId:receipt.id});
+    expect(await repo.db.all('SELECT * FROM payment_receipts')).toHaveLength(1);
+    const image=await adminApp.request(`/commercial/receipt/${receipt.id}/image`,{headers:auth},env);
+    expect(image.headers.get('cache-control')).toContain('no-store');
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes);
+    expect((await adminApp.request(`/commercial/receipt/${receipt.id}/image`,{},env)).status).toBe(401);
+    const html=await (await adminApp.request('/commercial/payments',{headers:auth},env)).text();
+    expect(html).toContain('YAPE1234');expect(html).toContain('Abrir captura guardada');
+  });
+  it('keeps incomplete screenshots for human review and flags amounts at or below one sol',async()=>{
+    const messageId=await new MessagesRepo(repo.db).append(conv,'user','Comprobante incompleto');
+    const image=new Uint8Array([137,80,78,71,13,10,26,10]);
+    const result=await saveReceipt(env,conv,{messageId,images:[{image}]},{imageIndex:0,amount:1,currency:null,recipient:null,date:null,time:null,operation:null,method:null});
+    expect(result).toHaveProperty('receiptId');expect((result as any).issues).toContain('El monto debe ser mayor a S/ 1.00');
+    expect((result as any).issues).toContain('Falta fecha legible');
+  });
+  it('cannot register a screenshot from text alone or another conversation',async()=>{
+    const fields={imageIndex:0,amount:20,currency:'PEN' as const,recipient:null,date:null,time:null,operation:null,method:null};
+    expect(await saveReceipt(env,conv,undefined,fields)).toMatchObject({error:'current_image_required'});
+    const messageId=await new MessagesRepo(repo.db).append(conv,'user','Comprobante');
+    expect(await saveReceipt(env,'another',{messageId,images:[{image:new Uint8Array([137,80,78,71])}]},fields)).toMatchObject({error:'message_not_available'});
+    expect(await repo.db.all('SELECT * FROM payment_receipts')).toHaveLength(0);
+  });
   it('does not quote missing advances or conflicting/expired tariffs',async()=>{
     await repo.save({...offer,advance_minor:null});expect(await repo.quote(conv,'test')).toMatchObject({error:'advance_missing'});
     await repo.save({...offer,conflict:1});expect(await repo.quote(conv,'test')).toMatchObject({error:'conflicting_sources'});

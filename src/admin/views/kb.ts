@@ -82,10 +82,10 @@ export async function renderKbList(
       </div>
     </div>
 
-    <form id="business-context" method="POST" action="/admin/kb/context" class="bg-panel border border-line" style="border-radius:14px;margin-bottom:24px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,.02)">
+    <form id="business-context" method="POST" action="/admin/kb/context" hx-post="/admin/kb/context" hx-target="#context-save-status" hx-swap="innerHTML" hx-disabled-elt="find button" hx-on::before-request="document.getElementById('context-save-status').textContent='Guardando…'" hx-on::after-request="if(!event.detail.successful){document.getElementById('context-save-status').innerHTML='&lt;span style=&quot;color:#b91c1c&quot;&gt;No se pudo guardar. Revisa la conexión e inténtalo otra vez.&lt;/span&gt;'}" class="bg-panel border border-line" style="border-radius:14px;margin-bottom:24px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,.02)">
       <label for="business_context" class="font-display font-semibold text-[14px] text-cream">Contexto esencial del negocio</label>
       <p id="context-help" class="text-muted text-[12.5px]" style="line-height:1.7">Escribe un resumen breve del negocio: a qué se dedica, sus servicios principales, horarios de atención, ubicación y modalidad (presencial u online). También puedes incluir a quién atiende y cómo solicitar una cita.</p>
-      <p class="text-dim text-[12px]" style="line-height:1.7">Este resumen acompaña cada respuesta del bot con el prompt automático. Mantén aquí la información común y estable; guarda las tarifas detalladas, promociones, políticas y preguntas frecuentes en los documentos de abajo.</p>
+      <p class="text-dim text-[12px]" style="line-height:1.7">Este resumen acompaña cada respuesta del bot con el prompt automático. Mantén aquí la información común y estable; guarda precios y adelantos en Servicios y tarifas, y explicaciones y preguntas frecuentes en los documentos de abajo.</p>
       ${settings[SETTING_KEYS.systemPromptOverride]?.trim() ? banner("neutral", "Tienes un prompt manual activo: este contexto se guarda, pero solo se incorpora automáticamente al volver al prompt automático en Mi Agente.") : ""}
       <textarea id="business_context" name="business_context" rows="6" aria-describedby="context-help" placeholder="Ej. Somos un centro de psicología para adultos y parejas. Atendemos de lunes a sábado, presencialmente en [dirección] y online. Las citas se solicitan por este chat." style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--cream);padding:12px 14px;font-size:13px;line-height:1.7;resize:vertical;width:100%;box-sizing:border-box">${esc(businessContext)}</textarea>
       <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-top:4px">
@@ -94,6 +94,7 @@ export async function renderKbList(
         </button>
         <span class="text-dim text-[11.5px]">Los cambios se aplican al guardar.</span>
       </div>
+      <div id="context-save-status" role="status" aria-live="polite"></div>
     </form>
 
     <section class="bg-panel border border-line" style="border-radius:14px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.02)">

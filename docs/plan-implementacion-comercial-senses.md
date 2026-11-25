@@ -59,6 +59,7 @@ Un push de código o un deploy de Worker no aplica por sí mismo estas tablas D1
 - `quoteService`: genera propuesta con precio, adelanto, saldo y condiciones completas. Condiciones ausentes, vencidas o contradictorias bloquean.
 - `acceptQuote`: comprueba que una respuesta previa presentó los importes y condiciones y que el usuario aceptó expresamente en otro turno. Genera solicitud pendiente con instrucciones de pago oficiales.
 - `getPaymentStatus`: consulta solo pagos de la conversación. No puede verificarlos ni consultar pagos ajenos.
+- `submitPaymentReceipt`: guarda la imagen actual (PNG/JPEG/WebP, hasta 5 MB) y datos visibles de Yape/Plin/bancos para revisión humana. Monto mayor a S/1, destino parcial, fecha, hora, operación, medio y moneda. Vincula la última solicitud pendiente de la conversación si existe, y señala faltantes, discrepancias u operación repetida. No verifica pagos automáticamente. Capturas privadas almacenadas en D1 por fragmentos acotados; R2 no estaba habilitado en la cuenta al implementar este flujo. Se revisan desde Caja y coordinación, sin publicarse ni convertirse en RAG.
 - `handoffHuman`: gestiones humanas y alertas de seguridad. La recepción de un aviso no acredita lectura ni disponibilidad.
 
 El modo SENSES deshabilita la herramienta de agenda autónoma y evita que el registro comercial genérico intercepte el flujo antes de cotizar. Los seguimientos promocionales requieren un permiso específico en D1 y se excluyen conversaciones con un ticket de seguridad abierto.

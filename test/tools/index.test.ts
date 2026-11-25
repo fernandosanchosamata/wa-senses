@@ -47,6 +47,7 @@ describe("buildTools", () => {
       "scheduleAppointment",
       "searchKb",
       "snoozeUser",
+      "submitPaymentReceipt",
     ]);
     expect(tools.scheduleAppointment).toBeDefined();
     expect(tools.catalogQuery).toBeDefined();

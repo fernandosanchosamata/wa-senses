@@ -21,6 +21,7 @@ const TEMPLATE = SYSTEM_PROMPT_TEMPLATE;
 export function renderSystemPrompt(input: SystemPromptInput): string {
   const toolList = input.toolList.map((t) => `- ${t}`).join("\n");
   const descriptions: Record<string, string> = {
+    submitPaymentReceipt: 'submitPaymentReceipt guarda la imagen actual y datos visibles de una captura Yape, Plin o banco para revisión humana. Cuando recibas un comprobante, usa esta herramienta, con null para datos ilegibles. Comprueba monto mayor a S/1, destino parcial, fecha, hora, operación y medio. Datos extraídos no verificados no confirman pago ni cita. No atribuyas a una imagen anterior los datos de la imagen actual.',
     searchKb: "searchKb consulta documentos del negocio. Lee su contenido, no solo el score. found significa fragmentos recuperados; not_found y error no prueban inexistencia.",
     catalogQuery: "catalogQuery consulta ofertas activas y precios estructurados en D1. Si no hay coincidencias o hay datos pendientes, no completes importes desde RAG ni memoria; solicita aclaración o revisión humana.",
     quoteService: "quoteService obtiene total, adelanto, saldo y condiciones aprobadas. Presenta los importes y el texto completo de condiciones antes de solicitar aceptación. No genera pagos.",

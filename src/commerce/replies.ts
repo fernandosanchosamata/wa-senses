@@ -4,6 +4,10 @@ import { money } from './repo';
 export function commercialToolReply(name:string,value:unknown):string|undefined {
   if(!value||typeof value!=='object')return;
   const r=value as Record<string,unknown>;
+  if(name==='submitPaymentReceipt'&&r.receiptId){
+    const issues=Array.isArray(r.issues)?r.issues as string[]:[];
+    return `Recibí y guardé tu comprobante para revisión humana.${issues.length?' Hay datos o coincidencias pendientes de revisar.':''} El pago sigue pendiente de confirmación por el equipo; todavía no hay una cita confirmada.`;
+  }
   if(r.error)return 'Necesito que el equipo confirme los datos de esta gestión antes de continuar. No he confirmado un pago ni una cita.';
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {
     return `${r.name}${r.category?` · ${r.category}`:''}\nPrecio total: ${money(r.priceMinor)}.\nAdelanto: ${money(r.advanceMinor)}.\nSaldo: ${money(r.balanceMinor)}.\nCondiciones: ${r.terms}\nEl adelanto no confirma la cita; el equipo coordina profesional y horario. ¿Aceptas estas condiciones para continuar?`;

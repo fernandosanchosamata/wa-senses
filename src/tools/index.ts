@@ -8,10 +8,12 @@ import { captureLeadTool } from "./captureLead";
 import { scheduleAppointmentTool } from "./scheduleAppointment";
 import { catalogQueryTool } from "./catalogQuery";
 import { commerceTools } from "../commerce/tools";
+import type { ReceiptContext } from '../commerce/receipts';
 
 export interface ToolContext {
   env: Env;
   getConversationId: () => string | null;
+  receiptContext?:ReceiptContext;
 }
 
 export function buildTools(ctx: ToolContext) {
@@ -31,7 +33,7 @@ export function buildTools(ctx: ToolContext) {
   // Pro tier additions
   if (isPro(ctx.env)) {
     tools.catalogQuery = catalogQueryTool(ctx.env);
-    Object.assign(tools, commerceTools(ctx.env, ctx.getConversationId));
+    Object.assign(tools, commerceTools(ctx.env, ctx.getConversationId,ctx.receiptContext));
   }
 
   return tools;

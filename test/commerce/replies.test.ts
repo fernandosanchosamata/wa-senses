@@ -4,6 +4,12 @@ import { administrativeMemoryFact } from '../../src/commerce/privacy';
 import { administrativeRequest,safetyRequest } from '../../src/commerce/guard';
 
 describe('Commercial rendering and priority rules',()=>{
+  it('acknowledges receipt storage without confirming a payment',()=>{
+    const reply=commercialToolReply('submitPaymentReceipt',{receiptId:'r',status:'pending_review',issues:[]});
+    expect(reply).toContain('guardé tu comprobante');
+    expect(reply).toContain('pendiente de confirmación');
+    expect(commercialToolReply('submitPaymentReceipt',{error:'current_image_required'})).not.toContain('guardé');
+  });
   it('renders approved amounts and complete terms without model arithmetic',()=>{
     const text=commercialToolReply('quoteService',{name:'Consulta',category:'Junior',priceMinor:9990,advanceMinor:2000,balanceMinor:7990,terms:'Coordinar fecha con el equipo.'});
     expect(text).toContain('S/ 99.90');expect(text).toContain('S/ 79.90');expect(text).toContain('Coordinar fecha con el equipo.');

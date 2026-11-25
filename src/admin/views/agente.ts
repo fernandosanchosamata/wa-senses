@@ -89,6 +89,7 @@ const TOOL_META: Record<string, ToolMeta> = {
     desc: "Obtiene precio, adelanto, saldo y condiciones vigentes. No registra un pago.",
     icon: "file-text",
   },
+  submitPaymentReceipt: {label:'Recibir comprobante',desc:'Guarda la captura y sus datos visibles para revisión humana; no confirma el pago.',icon:'image'},
   acceptQuote: {
     label: "Registrar aceptación",
     desc: "Comprueba la aceptación expresa y registra una solicitud de pago pendiente.",

@@ -169,6 +169,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
+    processedText=processedText.replace(/\[IMAGE_URL:[^\]]*\]/g,'');
     const imageUrls = payload.imageUrls?.length ? payload.imageUrls : payload.imageUrl ? [payload.imageUrl] : [];
     if (imageUrls.length) {
       hasImage = true;
@@ -295,6 +296,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const tools = buildTools({
       env: this.env,
       getConversationId: () => convId,
+      receiptContext:lastUserMsg?{messageId:lastUserMsg.id,images:Array.isArray(aiMessages.at(-1)?.content)?aiMessages.at(-1).content.filter((p:any)=>p.type==='image'):[]}:undefined,
     });
     const toolNames = Object.keys(tools);
 
@@ -354,7 +356,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         return result;
       }};
     }
-    for(const name of ['quoteService','acceptQuote','getPaymentStatus']) if(enabledTools[name]?.execute){
+    for(const name of ['quoteService','acceptQuote','getPaymentStatus','submitPaymentReceipt']) if(enabledTools[name]?.execute){
       const execute=enabledTools[name].execute;
       enabledTools[name]={...enabledTools[name],execute:async(...args:any[])=>{
         const result=await execute(...args);

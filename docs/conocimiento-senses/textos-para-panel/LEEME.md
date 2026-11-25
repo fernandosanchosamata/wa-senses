@@ -22,4 +22,6 @@ Las condiciones generales sirven como plantilla al editar ofertas: no reescriben
 
 El mensaje de seguridad es una propuesta breve basada en las reglas acordadas. El servidor ya antepone un mensaje sobre peligro inmediato y límites del canal. SENSES debe definir responsables, cobertura y recursos locales antes del piloto; no se inventaron teléfonos ni plazos.
 
+En Servicios y tarifas, configurar también el nombre del destinatario esperado para comparar las capturas. Las capturas de Yape, Plin o bancos se guardan con sus datos visibles en Caja y coordinación. Un dato ausente, monto no mayor a S/1, operación repetida o discrepancia se señala para revisión. No confundir comprobante recibido con pago verificado. Límite por captura: 5 MB, PNG/JPEG/WebP; imagen privada guardada en D1 por fragmentos. No se indexa como conocimiento ni se publica mediante un enlace de WhatsApp.
+
 Las tarifas con contradicción o acceso restringido se mantienen bloqueadas o inactivas según la referencia. La primera orientación no hereda automáticamente el precio de una consulta regular.
