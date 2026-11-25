@@ -30,7 +30,7 @@ export async function searchKnowledge(env: Env, query: string) {
 export function searchKbTool(env: Env) {
   return tool({
     description:
-      "Consulta el conocimiento del panel sobre productos, precios y datos del negocio. Lee el contenido recuperado y comprueba su relevancia; el score no es una certeza de disponibilidad. Sin coincidencias o con error no puedes afirmar que un producto no se vende.",
+      "Consulta explicaciones y preguntas frecuentes del negocio. No es fuente de precios, adelantos ni autorización de cobro: utiliza catalogQuery para esos datos. Lee el contenido y comprueba relevancia; sin coincidencias o con error no afirmes inexistencia.",
     inputSchema: z.object({
       query: z.string().min(2).describe("Pregunta o tema a buscar"),
     }),

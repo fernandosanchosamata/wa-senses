@@ -126,20 +126,15 @@ describe("admin routes — navigation", () => {
     expect(await res.text()).toContain("Test Biz");
   });
 
-  // El campo escribe system_prompt_override: lo que se escriba ahí sustituye al
-  // prompt completo. Con la etiqueta anterior ("Instrucciones personalizadas")
-  // y su ejemplo de una sola regla, era razonable creer que se sumaba.
-  it("distinguishes a manual base replacement from retrieval and history", async () => {
+  it("links business context to Knowledge and omits the advanced prompt editor", async () => {
     const res = await adminApp.fetch(req("/config", { headers: authHeaders }), makeEnv());
     const html = await res.text();
-    expect(html).toContain("sustituye el prompt base automático");
-    expect(html).toContain("La recuperación de conocimiento y el historial del turno siguen funcionando");
-    expect(html).toContain("Mi Agente → Flujo");
-    // El ejemplo viejo invitaba justo al error que este aviso evita.
-    expect(html).not.toContain("Ej. Siempre ofrece agendar una cita al final.");
+    expect(html).toContain('/admin/kb#business-context');
+    expect(html).not.toContain('name="system_prompt_override"');
+    expect(html).not.toContain('Prompt del agente (avanzado)');
   });
 
-  it("shows manual mode when a prompt override is already saved", async () => {
+  it("does not expose a legacy prompt override in configuration", async () => {
     const env = makeEnv(
       makeStubDb([
         {
@@ -150,8 +145,7 @@ describe("admin routes — navigation", () => {
     );
     const res = await adminApp.fetch(req("/config", { headers: authHeaders }), env);
     const html = await res.text();
-    expect(html).toContain("Modo manual");
-    expect(html).toContain("Responde siempre en verso.");
+    expect(html).not.toContain("Responde siempre en verso.");
   });
 
   it("exports leads as CSV", async () => {

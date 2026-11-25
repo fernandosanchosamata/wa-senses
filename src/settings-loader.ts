@@ -11,6 +11,7 @@ import { identityFrom, type BusinessIdentity } from "./identity";
 export type ModelOverride = "auto" | "haiku" | "sonnet";
 
 export interface AgentConfig {
+  sensesCommercial: boolean;
   identity: BusinessIdentity;
   systemPrompt: string;
   bufferMs: number;
@@ -120,7 +121,8 @@ export async function resolveAgentConfig(env: Env, toolNames: string[]): Promise
   // Dashboard tool toggles: the prompt only advertises the enabled tools, so
   // the model never tries to call something that was turned off.
   const disabledTools = parseCsvList(get(SETTING_KEYS.disabledTools));
-  const enabledToolNames = toolNames.filter((n) => !disabledTools.includes(n));
+  const sensesCommercial = settings.senses_commercial_enabled === '1';
+  const enabledToolNames = toolNames.filter((n) => !disabledTools.includes(n) && !(sensesCommercial && n === 'scheduleAppointment'));
 
   const systemPrompt =
     systemPromptOverride ??
@@ -168,6 +170,7 @@ export async function resolveAgentConfig(env: Env, toolNames: string[]): Promise
     modelOverride,
     botPaused,
     enabledToolNames,
+    sensesCommercial,
     temperature,
     monthlyBudgetUsd,
     llm: llmOverridesFrom(settings),

@@ -67,9 +67,11 @@ export async function pickFollowupCandidates(
        FROM conversations c
        LEFT JOIN conversation_insights i ON i.conversation_id = c.id
        LEFT JOIN followup_sends f ON f.conversation_id = c.id
+       INNER JOIN communication_preferences cp ON cp.conversation_id=c.id AND cp.promotional_opt_in=1
        WHERE f.conversation_id IS NULL
          AND c.channel != 'instagram'
          AND (c.paused_until IS NULL OR c.paused_until < ?)
+         AND NOT EXISTS (SELECT 1 FROM tickets safety WHERE safety.conversation_id=c.id AND safety.category='safety' AND safety.status!='resolved')
      )
      WHERE last_user_at IS NOT NULL
        AND last_user_at <= ? AND last_user_at >= ?
@@ -157,7 +159,7 @@ export async function runFollowups(
 
       const result = await generateText({
         model,
-        prompt: `Eres ${env.BOT_NAME}, respondiendo chats de ${env.BUSINESS_NAME} en primera persona: humano, breve, español mexicano casual, sin emojis, nunca pushy.
+        prompt: `Eres ${env.BOT_NAME}, asistente virtual de ${env.BUSINESS_NAME}: breve, español claro y respetuoso, sin emojis ni presión comercial. No finjas ser humano ni solicites pagos en este seguimiento.
 
 Este cliente mostró interés y luego dejó de responder. ${REASON_HINT[cand.reason]}
 ${cand.display_name ? `Se llama ${cand.display_name}.` : ""}

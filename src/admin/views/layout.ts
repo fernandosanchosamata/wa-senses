@@ -50,6 +50,7 @@ const NAV: Section[] = [
     items: [
       { id: "agente", label: "Flujo", href: "/admin/agente", icon: "workflow" },
       { id: "kb", label: "Conocimiento", href: "/admin/kb", icon: "book-open" },
+      { id: "commercial", label: "Servicios y tarifas", href: "/admin/commercial", icon: "tag" },
       { id: "mejoras", label: "Mejoras", href: "/admin/mejoras", icon: "sparkles" },
       { id: "conexiones", label: "Conexiones", href: "/admin/conexiones", icon: "plug-zap" },
       { id: "config", label: "Configuración", href: "/admin/config", icon: "sliders-horizontal" },

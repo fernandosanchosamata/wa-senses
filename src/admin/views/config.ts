@@ -100,25 +100,6 @@ function renderTextField(opts: {
     </div>`;
 }
 
-/** Render a labeled multi-line textarea. */
-function renderTextArea(opts: {
-  name: string;
-  label: string;
-  help: string;
-  value: string;
-  placeholder?: string;
-  rows?: number;
-}): string {
-  return `
-    <div style="display:flex;flex-direction:column;gap:5px">
-      <label for="${esc(opts.name)}" class="font-display font-semibold text-[12.5px] text-cream">${esc(opts.label)}</label>
-      <p class="text-dim text-[11px] m-0">${esc(opts.help)}</p>
-      <textarea id="${esc(opts.name)}" name="${esc(opts.name)}" rows="${opts.rows ?? 4}"
-                placeholder="${esc(opts.placeholder ?? "")}"
-                style="${INPUT_STYLE};resize:vertical">${esc(opts.value)}</textarea>
-    </div>`;
-}
-
 /**
  * Render the Config tab. Receives the current settings overlay (Record from
  * SettingsRepo.all()). `saved` shows the "Guardado ✓" confirmation banner after
@@ -133,12 +114,6 @@ export function renderConfig(
   const cardGroups = CONTROL_LIST.filter(c => c.key !== SETTING_KEYS.modelOverride).map((c, idx) =>
     renderCardGroup(c, settings, idx === CONTROL_LIST.length - 1),
   ).join("");
-
-  // Este campo escribe la MISMA llave que "Prompt del agente" de Mi Agente →
-  // Flujo, donde el textarea viene precargado con el prompt efectivo. Aquí llega
-  // vacío, así que hay que decir de frente que lo que se escriba sustituye al
-  // prompt completo — no se suma a él.
-  const hasPromptOverride = (settings[SETTING_KEYS.systemPromptOverride] ?? "").trim() !== "";
 
   const savedBanner = saved
     ? `<div style="display:inline-flex;align-items:center;gap:8px;border:1px solid #86efac;background:#eaf7ee;color:#166534;border-radius:10px;padding:10px 16px;font-size:13px;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,0.02)">
@@ -184,18 +159,6 @@ export function renderConfig(
         </div>
 
         <a href="/admin/kb#business-context" class="text-[12px]">Editar contexto esencial del negocio →</a>
-
-        ${renderTextArea({
-          name: SETTING_KEYS.systemPromptOverride,
-          label: "Prompt del agente (avanzado)",
-          help: hasPromptOverride
-            ? "Modo manual: este texto sustituye el prompt base automático. El contexto del turno se sigue agregando. Para revisar la base o volver al automático: Mi Agente → Flujo → Agente."
-            : "Este campo sustituye el prompt base automático: identidad, información del negocio y reglas de esa base. No agrega instrucciones. La recuperación de conocimiento y el historial del turno siguen funcionando. Déjelo vacío para conservar el automático. Para instrucciones adicionales vaya a Mi Agente → Flujo → Agente → Instrucciones.",
-          value: settings[SETTING_KEYS.systemPromptOverride] ?? "",
-          placeholder:
-            "Vacío = base automática. El conocimiento, la memoria y el historial se agregan al preparar cada respuesta.",
-          rows: 4,
-        })}
 
         ${renderTextField({
           name: SETTING_KEYS.escalationKeywords,

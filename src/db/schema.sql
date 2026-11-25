@@ -1,4 +1,60 @@
 -- Conversations: one row per (channel, channel_user_id) customer
+CREATE TABLE IF NOT EXISTS commercial_offers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  modality TEXT NOT NULL DEFAULT '',
+  sessions INTEGER,
+  includes_report INTEGER NOT NULL DEFAULT 0,
+  price_minor INTEGER,
+  advance_minor INTEGER,
+  terms TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 0,
+  conflict INTEGER NOT NULL DEFAULT 0,
+  valid_until INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS commercial_quotes (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  offer_id TEXT NOT NULL,
+  offer_version INTEGER NOT NULL,
+  snapshot TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'presented',
+  accepted_message_id TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quotes_conversation ON commercial_quotes(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS commercial_payments (
+  id TEXT PRIMARY KEY,
+  quote_id TEXT NOT NULL UNIQUE,
+  conversation_id TEXT NOT NULL,
+  amount_minor INTEGER NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'PEN',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reference TEXT UNIQUE,
+  verified_by TEXT,
+  verified_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS commercial_coordination (
+  payment_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  professional TEXT,
+  appointment_at TEXT,
+  appointment_zone TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS communication_preferences (
+  conversation_id TEXT PRIMARY KEY,
+  promotional_opt_in INTEGER NOT NULL DEFAULT 0,
+  evidence TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
   channel TEXT NOT NULL,

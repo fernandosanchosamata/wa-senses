@@ -18,6 +18,7 @@ import { Db } from "../db/client";
 import { MessagesRepo } from "../db/messages";
 import { InsightsRepo, type UpsertInsightInput } from "../db/insights";
 import { CustomerFactsRepo } from "../db/facts";
+import { administrativeMemoryFact } from "../commerce/privacy";
 import { createModel } from "../llm/provider";
 import { loadLlmOverrides } from "../settings-loader";
 
@@ -204,7 +205,7 @@ export async function analyzeConversations(
       };
       await insights.upsert(input);
       if (insight.customer_facts.length > 0) {
-        await new CustomerFactsRepo(db).addMany(conv.id, insight.customer_facts);
+        await new CustomerFactsRepo(db).addMany(conv.id, insight.customer_facts.filter(administrativeMemoryFact));
       }
       analyzed++;
     } catch (e) {

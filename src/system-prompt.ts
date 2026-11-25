@@ -22,7 +22,10 @@ export function renderSystemPrompt(input: SystemPromptInput): string {
   const toolList = input.toolList.map((t) => `- ${t}`).join("\n");
   const descriptions: Record<string, string> = {
     searchKb: "searchKb consulta documentos del negocio. Lee su contenido, no solo el score. found significa fragmentos recuperados; not_found y error no prueban inexistencia.",
-    catalogQuery: "catalogQuery busca productos o servicios. Si el catálogo estructurado no encuentra coincidencias, consulta Conocimiento: lee knowledge.results aunque matches esté vacío.",
+    catalogQuery: "catalogQuery consulta ofertas activas y precios estructurados en D1. Si no hay coincidencias o hay datos pendientes, no completes importes desde RAG ni memoria; solicita aclaración o revisión humana.",
+    quoteService: "quoteService obtiene total, adelanto, saldo y condiciones aprobadas. Presenta los importes y el texto completo de condiciones antes de solicitar aceptación. No genera pagos.",
+    acceptQuote: "acceptQuote requiere aceptación expresa en un turno posterior a presentar la cotización. Genera una solicitud de pago pendiente, nunca un pago verificado o una cita.",
+    getPaymentStatus: "getPaymentStatus consulta el estado real de un pago de esta conversación. Solo verified acredita verificación por Caja; después sigue coordinación humana.",
     captureLead: "captureLead registra un interesado. En la recopilación gestionada y autorizada puede crear o reutilizar su ticket comercial e intentar el aviso configurado. Lee accepted/outcomes antes de confirmar un aviso. No llames además a otra derivación para duplicar la misma solicitud. Fuera de ese flujo no se asume autorización de aviso.",
     handoffHuman: "handoffHuman crea un ticket e intenta avisar por los canales configurados. No pausa automáticamente el bot ni confirma lectura o disponibilidad del asesor. No ejecutes el aviso solo para preguntar después si el cliente lo quiere.",
     pauseBot: "pauseBot pausa esta conversación por el tiempo indicado. Es una acción distinta del ticket; no la confundas con derivar a una persona.",

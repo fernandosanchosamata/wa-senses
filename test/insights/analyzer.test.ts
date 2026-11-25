@@ -195,11 +195,11 @@ describe("parseInsightJson", () => {
 });
 
 describe("customer facts (flywheel memory)", () => {
-  it("stores facts returned by the grader", async () => {
+  it("stores only whitelisted administrative facts, excluding clinical and financial details", async () => {
     generateTextMock.mockResolvedValue({
       text: JSON.stringify({
         ...GRADE,
-        customer_facts: ["Se llama María", "Prefiere pagar en USD"],
+        customer_facts: ["Se llama María", "Prefiere modalidad virtual", "Tiene un diagnóstico de depresión", "Prefiere pagar en USD"],
       }),
     });
     const convId = await seedIdleConversation("u9");
@@ -207,7 +207,7 @@ describe("customer facts (flywheel memory)", () => {
 
     const { CustomerFactsRepo } = await import("../../src/db/facts");
     const facts = await new CustomerFactsRepo(db).forConversation(convId);
-    expect(facts.map((f) => f.fact).sort()).toEqual(["Prefiere pagar en USD", "Se llama María"]);
+    expect(facts.map((f) => f.fact).sort()).toEqual(["Prefiere modalidad virtual", "Se llama María"]);
 
     // Re-analysis doesn't duplicate facts (PK conv+fact).
     await db.run("UPDATE conversation_insights SET analyzed_at = 0 WHERE conversation_id = ?", [convId]);

@@ -64,6 +64,7 @@ async function seed(
     await msgs.append(conv.id, "assistant", "respuesta del bot", { createdAt: userAt + 500 });
   }
   await convs.touchLastMessage(conv.id, userAt + (opts.endsWithUser ? 0 : 500));
+  await db.run('INSERT INTO communication_preferences(conversation_id,promotional_opt_in,evidence,updated_at) VALUES(?,1,?,?)',[conv.id,'Autorización promocional explícita de prueba',NOW]);
   return conv.id;
 }
 
@@ -101,6 +102,15 @@ beforeEach(async () => {
 });
 
 describe("pickFollowupCandidates — selección", () => {
+  it('requires purpose-specific promotional consent and excludes safety incidents',async()=>{
+    const withoutConsent=await seed('no-consent');await markHot(withoutConsent);
+    await db.run('DELETE FROM communication_preferences WHERE conversation_id=?',[withoutConsent]);
+    const revoked=await seed('revoked');await markHot(revoked);
+    await db.run('UPDATE communication_preferences SET promotional_opt_in=0 WHERE conversation_id=?',[revoked]);
+    const safety=await seed('safety');await markHot(safety);
+    await db.run("INSERT INTO tickets(id,conversation_id,category,summary,transcript,created_at) VALUES('safety-test',?,'safety','Restringido','',?)",[safety,NOW]);
+    expect(await pickFollowupCandidates(env,NOW,10)).toHaveLength(0);
+  });
   it("elige calientes (sale_opportunity) y activos (4+ msgs); ignora al resto", async () => {
     const hot = await seed("hot");
     await markHot(hot);

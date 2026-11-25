@@ -70,6 +70,10 @@ export async function autoApplyPending(env: Env): Promise<{ applied: number; lef
   const db = new Db(env.DB);
   const repo = new SuggestionsRepo(db);
   const proposed = await repo.listProposed();
+  // Institutional sales, privacy and safety rules need explicit review. PDF
+  // approval does not authorize publication of policies inferred from chats.
+  const senses = await db.first<{value:string}>("SELECT value FROM settings WHERE key='senses_commercial_enabled'");
+  if (senses?.value === '1') return {applied:0,left:proposed.length};
   let applied = 0;
 
   for (const s of proposed) {

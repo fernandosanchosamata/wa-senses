@@ -34,13 +34,16 @@ describe("buildTools", () => {
     expect(tools.catalogQuery).toBeUndefined();
   });
 
-  it("pro tier has the 6 base tools plus catalogQuery (Pro)", () => {
+  it("pro tier adds the structured commerce tools", () => {
     const tools = buildTools(makeCtx("pro"));
     expect(Object.keys(tools).sort()).toEqual([
+      "acceptQuote",
       "captureLead",
       "catalogQuery",
+      "getPaymentStatus",
       "handoffHuman",
       "pauseBot",
+      "quoteService",
       "scheduleAppointment",
       "searchKb",
       "snoozeUser",

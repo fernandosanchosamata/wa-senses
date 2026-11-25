@@ -56,7 +56,7 @@ export async function renderKbList(
         .map((d) => {
           const chunks = chunkContent(d.content).length;
           return `
-      <div class="kbrow" style="display:flex;align-items:center;gap:12px;padding:13px 18px;border-top:1px solid var(--line);transition:background .12s ease">
+      <div class="kbrow" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 20px;border-top:1px solid var(--line);transition:background .12s ease">
         <div style="min-width:0;flex:1">
           <a href="/admin/kb/${encodeURIComponent(d.id)}/edit" class="font-display font-semibold text-[13px] text-cream" style="display:block">${esc(d.title)}</a>
           <div class="text-dim text-[11.5px]" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.content.replace(/\s+/g, " ").slice(0, 90))}</div>
@@ -65,39 +65,49 @@ export async function renderKbList(
           <div>${d.content.length.toLocaleString("es-MX")} caracteres · ${chunks} ${chunks === 1 ? "fragmento" : "fragmentos"}</div>
           <div>${ago(d.updated_at)}</div>
         </div>
-        <a href="/admin/kb/${encodeURIComponent(d.id)}/edit" class="kbedit" style="border:1px solid var(--line);color:var(--muted);padding:5px 12px;font-size:11px;white-space:nowrap;transition:all .12s ease;flex:none">Editar</a>
+        <a href="/admin/kb/${encodeURIComponent(d.id)}/edit" class="kbedit" style="border:1px solid var(--line);border-radius:8px;color:var(--muted);padding:7px 14px;font-size:12px;white-space:nowrap;transition:all .12s ease;flex:none">Editar</a>
       </div>`;
         })
         .join("")
-    : `<div class="text-dim text-[12.5px]" style="padding:40px 18px;text-align:center">
-         Aún no tienes documentos propios. Crea el primero — horarios, precios, políticas, promociones…
+    : `<div class="text-dim text-[12.5px]" style="padding:32px 20px;text-align:center">
+         Aún no tienes documentos. Usa «Nuevo documento» para agregar detalles de tus servicios, tarifas o preguntas frecuentes.
        </div>`;
 
   const body = `
     ${bannerHtml}
-    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px">
+    <div style="margin-bottom:24px">
       <div>
         <h2 class="font-display font-semibold text-[15px] text-cream">📚 Conocimiento del bot</h2>
         <p class="text-muted text-[12.5px]" style="margin-top:2px">El resumen esencial y los documentos que tu bot consulta para responder.</p>
       </div>
-      <a href="/admin/kb/new" class="bigbtn font-display font-bold text-[12.5px] cursor-pointer"
-         style="margin-left:auto;background:var(--accent);border:1px solid var(--accent);color:#1a1206;box-shadow:3px 3px 0 var(--linelit);padding:9px 16px;display:flex;align-items:center;gap:8px;white-space:nowrap">
-        <i data-lucide="plus" width="14" height="14"></i> Nuevo documento
-      </a>
     </div>
 
-    <form id="business-context" method="POST" action="/admin/kb/context" class="bg-panel border border-line" style="margin-bottom:20px;padding:20px;display:flex;flex-direction:column;gap:10px">
+    <form id="business-context" method="POST" action="/admin/kb/context" class="bg-panel border border-line" style="border-radius:14px;margin-bottom:24px;padding:24px;display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,.02)">
       <label for="business_context" class="font-display font-semibold text-[14px] text-cream">Contexto esencial del negocio</label>
-      <p class="text-muted text-[12px]">Resumen breve que se incluye siempre en el prompt automático. Usa los documentos para servicios, tarifas, políticas y detalles; evita duplicar información.</p>
+      <p id="context-help" class="text-muted text-[12.5px]" style="line-height:1.7">Escribe un resumen breve del negocio: a qué se dedica, sus servicios principales, horarios de atención, ubicación y modalidad (presencial u online). También puedes incluir a quién atiende y cómo solicitar una cita.</p>
+      <p class="text-dim text-[12px]" style="line-height:1.7">Este resumen acompaña cada respuesta del bot con el prompt automático. Mantén aquí la información común y estable; guarda las tarifas detalladas, promociones, políticas y preguntas frecuentes en los documentos de abajo.</p>
       ${settings[SETTING_KEYS.systemPromptOverride]?.trim() ? banner("neutral", "Tienes un prompt manual activo: este contexto se guarda, pero solo se incorpora automáticamente al volver al prompt automático en Mi Agente.") : ""}
-      <textarea id="business_context" name="business_context" rows="6" style="background:var(--bg);border:1px solid var(--line);color:var(--cream);padding:10px 12px;font-size:12.5px;resize:vertical">${esc(businessContext)}</textarea>
-      <button type="submit" style="align-self:flex-start;background:var(--panel2);border:1px solid var(--line);color:var(--cream);padding:8px 14px;cursor:pointer">Guardar contexto esencial</button>
+      <textarea id="business_context" name="business_context" rows="6" aria-describedby="context-help" placeholder="Ej. Somos un centro de psicología para adultos y parejas. Atendemos de lunes a sábado, presencialmente en [dirección] y online. Las citas se solicitan por este chat." style="background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--cream);padding:12px 14px;font-size:13px;line-height:1.7;resize:vertical;width:100%;box-sizing:border-box">${esc(businessContext)}</textarea>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-top:4px">
+        <button type="submit" class="bigbtn" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--accent);border:1px solid var(--accent);color:#fff;padding:11px 18px;font-size:12.5px;cursor:pointer">
+          <i data-lucide="save" width="16" height="16"></i> Guardar contexto esencial
+        </button>
+        <span class="text-dim text-[11.5px]">Los cambios se aplican al guardar.</span>
+      </div>
     </form>
 
-    <h3 class="font-display font-semibold text-[14px] text-cream" style="margin-bottom:8px">Documentos del negocio</h3>
-    <div class="bg-panel border border-line" style="margin-bottom:16px;overflow:hidden">
+    <section class="bg-panel border border-line" style="border-radius:14px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.02)">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding:20px">
+        <div style="flex:1;min-width:200px">
+          <h3 class="font-display font-semibold text-[14px] text-cream">Documentos del negocio</h3>
+          <p class="text-dim text-[12px]" style="margin-top:5px;line-height:1.7">Agrega un documento por tema. El bot consulta la información relevante según la pregunta del cliente.</p>
+        </div>
+        <a href="/admin/kb/new" class="bigbtn" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--accent);border:1px solid var(--accent);color:#fff;padding:11px 18px;font-size:12.5px;white-space:nowrap">
+          <i data-lucide="plus" width="16" height="16"></i> Nuevo documento
+        </a>
+      </div>
       ${rows}
-    </div>
+    </section>
 
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px" class="text-dim text-[11.5px]">
       <span>Además, tu bot trae <b class="text-cream">${FIXTURE_CHUNKS.length}</b> fragmentos precargados del repo.</span>

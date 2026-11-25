@@ -49,7 +49,7 @@ interface ToolMeta {
 const TOOL_META: Record<string, ToolMeta> = {
   searchKb: {
     label: "Buscar conocimiento",
-    desc: "Busca en la base de conocimiento del negocio antes de responder. Es la fuente de verdad del bot.",
+    desc: "Consulta documentos explicativos del negocio. Los precios y adelantos se consultan en el catálogo estructurado.",
     icon: "book-open",
     critical: true,
   },
@@ -83,6 +83,21 @@ const TOOL_META: Record<string, ToolMeta> = {
     label: "Consultar catálogo",
     desc: "Consulta el catálogo de productos/servicios del negocio para responder con precios y opciones reales.",
     icon: "package",
+  },
+  quoteService: {
+    label: "Cotizar servicio",
+    desc: "Obtiene precio, adelanto, saldo y condiciones vigentes. No registra un pago.",
+    icon: "file-text",
+  },
+  acceptQuote: {
+    label: "Registrar aceptación",
+    desc: "Comprueba la aceptación expresa y registra una solicitud de pago pendiente.",
+    icon: "check-circle",
+  },
+  getPaymentStatus: {
+    label: "Consultar pago",
+    desc: "Consulta la verificación de Caja y la coordinación humana. No verifica pagos.",
+    icon: "receipt",
   },
 };
 

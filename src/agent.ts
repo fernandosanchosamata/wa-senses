@@ -17,6 +17,9 @@ import { CustomerFactsRepo } from "./db/facts";
 import { createModel, llmCredentialValues } from "./llm/provider";
 import { formatLlmError } from "./llm/errorDetail";
 import { runLlmTurn } from "./llm/runTurn";
+import { sensesGuard } from "./commerce/guard";
+import { administrativeMemoryFact } from "./commerce/privacy";
+import { commercialToolReply } from "./commerce/replies";
 import { costOfUsage } from "./pricing";
 import type { ChannelId } from "./channels/shared";
 import { maskTelegramToken } from "./telegramFiles";
@@ -298,9 +301,16 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // Resolve effective config (D1 settings overlaid on env defaults).
     const cfg = await resolveAgentConfig(this.env, toolNames);
 
+    const guardedReply = await sensesGuard(this.env, convId, combined);
+    if (guardedReply) {
+      await msgs.append(convId, 'assistant', guardedReply);
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[guardedReply]},this.env);
+      return;
+    }
+
     let contactCollection: ContactCollection | undefined;
     let collectionReply: string | undefined;
-    if (cfg.enabledToolNames.includes("captureLead") && this.env.BOT_LANGUAGE.startsWith("es")) {
+    if (!cfg.sensesCommercial && cfg.enabledToolNames.includes("captureLead") && this.env.BOT_LANGUAGE.startsWith("es")) {
       try {
         const decision = await prepareContactTurn(this.env, convId, combined, this.state.channel, this.state.channelUserId);
         contactCollection = decision.state;
@@ -334,6 +344,24 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     );
     let leadCaptureRejected = false;
     let contactActionReply: string | undefined;
+    let commercialActionReply: string | undefined;
+    const authoritativeAmounts=new Set<number>();
+    if(enabledTools.catalogQuery?.execute){
+      const execute=enabledTools.catalogQuery.execute;
+      enabledTools.catalogQuery={...enabledTools.catalogQuery,execute:async(...args:any[])=>{
+        const result=await execute(...args);
+        for(const offer of result?.matches??[]) for(const amount of [offer.priceMinor,offer.advanceMinor]) if(typeof amount==='number')authoritativeAmounts.add(amount);
+        return result;
+      }};
+    }
+    for(const name of ['quoteService','acceptQuote','getPaymentStatus']) if(enabledTools[name]?.execute){
+      const execute=enabledTools[name].execute;
+      enabledTools[name]={...enabledTools[name],execute:async(...args:any[])=>{
+        const result=await execute(...args);
+        commercialActionReply=commercialToolReply(name,result);
+        return result;
+      }};
+    }
     for (const name of ["captureLead","handoffHuman"]) if (enabledTools[name]?.execute) {
       const execute = enabledTools[name].execute;
       enabledTools[name] = { ...enabledTools[name], execute: async (...args: any[]) => {
@@ -404,7 +432,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // the reply still goes out.
     try {
       const facts = (await new CustomerFactsRepo(db).forConversation(convId, 8)).filter(f =>
-        !(/^Se llama /i.test(f.fact) && (contactCollection?.fields.name?.confirmed || contactCollection?.nameRejected)));
+        administrativeMemoryFact(f.fact) && !(/^Se llama /i.test(f.fact) && (contactCollection?.fields.name?.confirmed || contactCollection?.nameRejected)));
       if (facts.length > 0) {
         system.push({
           role: "system",
@@ -476,6 +504,11 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
+    if (commercialActionReply) assistantText = commercialActionReply;
+    if(cfg.sensesCommercial&&!commercialActionReply){
+      const amounts=[...assistantText.matchAll(/S\s*\/\s*(\d+(?:[.,]\d{1,2})?)/gi)].map(m=>Math.round(Number(m[1].replace(',','.'))*100));
+      if(amounts.some(amount=>!authoritativeAmounts.has(amount)))assistantText='Necesito consultar o confirmar la tarifa vigente antes de comunicarte ese importe. No he registrado un pago ni una cita.';
+    }
     if (contactActionReply && !leadCaptureRejected) assistantText = contactActionReply;
     if (leadCaptureRejected) {
       assistantText = "Aún no he registrado tu interés: faltan datos por confirmar. Puedes decirme ‘registra mi interés’ para continuar con los datos pendientes.";

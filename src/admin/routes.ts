@@ -69,6 +69,7 @@ import { CONTROLS, levelToValue } from "./control-levels";
 import { systemPromptFromEnv } from "../system-prompt";
 import { renderBusinessContext } from "../businessContext";
 import { DEFAULT_LOGO_DATA_URL } from "./brand";
+import { commerceAdmin } from "./commerce-routes";
 
 export const adminApp = new Hono<{ Bindings: Env }>();
 
@@ -128,6 +129,7 @@ adminApp.get("/projects", (c) =>
 // --- Read-only tabs ---------------------------------------------------------
 
 adminApp.get("/overview", async (c) => c.html(await renderOverview(c.env)));
+adminApp.route('/commercial', commerceAdmin);
 
 // --- Conocimiento (KB editable, F4) -------------------------------------------
 
