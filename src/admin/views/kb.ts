@@ -70,7 +70,7 @@ export async function renderKbList(
         })
         .join("")
     : `<div class="text-dim text-[12.5px]" style="padding:32px 20px;text-align:center">
-         Aún no tienes documentos. Usa «Nuevo documento» para agregar detalles de tus servicios, tarifas o preguntas frecuentes.
+         Aún no tienes documentos. Usa «Nuevo documento» para explicar tus servicios o responder preguntas frecuentes. Los precios se administran en Servicios y tarifas.
        </div>`;
 
   const body = `
@@ -143,7 +143,7 @@ export function renderKbEditor(doc: KbDoc | null, env: Env): string {
 
       <div style="display:flex;flex-direction:column;gap:6px">
         <label for="content" class="font-display font-semibold text-[12.5px] text-cream">Contenido</label>
-        <p class="text-dim text-[11px]">Escribe en lenguaje natural, como se lo explicarías a un empleado nuevo. Máximo ${MAX_DOC_CHARS.toLocaleString("es-MX")} caracteres.</p>
+        <p class="text-dim text-[11px]">Escribe o pega el contenido de un archivo .txt en lenguaje natural, como se lo explicarías a un empleado nuevo. No necesitas subir un PDF. Máximo ${MAX_DOC_CHARS.toLocaleString("es-MX")} caracteres. Administra precios y adelantos en Servicios y tarifas.</p>
         <textarea id="content" name="content" rows="14" required maxlength="${MAX_DOC_CHARS}"
                   placeholder="Ej. Abrimos de lunes a sábado de 9am a 7pm. Los domingos cerramos. Estamos en Av. Reforma 123, a dos cuadras del metro…"
                   style="background:var(--bg);border:1px solid var(--line);color:var(--cream);padding:10px 12px;font-size:12.5px;outline:none;resize:vertical">${esc(doc?.content ?? "")}</textarea>

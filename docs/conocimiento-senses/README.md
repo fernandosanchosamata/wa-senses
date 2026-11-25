@@ -20,6 +20,6 @@
 - [Cuestionario para Gerencia](../cuestionario-gerencia-senses.md): datos ausentes, contradicciones y convenios/promociones parciales. No es conocimiento para pacientes.
 - [Guía de implementación](../plan-implementacion-comercial-senses.md).
 
-El panel Servicios y tarifas incorpora acciones de importación de estos contenidos iniciales. No se cargan por el mero despliegue. La importación conserva registros existentes y las revisiones posteriores se administran desde el panel; estos archivos son la versión de entrega inicial, no una sincronización automática con D1.
+La administración es manual desde el panel, sin importadores ligados a estos PDF. La entrega en texto plano y las instrucciones de carga están en [Textos para el panel](./textos-para-panel/LEEME.md). Los archivos Markdown se conservan como referencia documental. No existe sincronización automática entre estos archivos y D1.
 
 Las fuentes están indicadas dentro de cada documento. Los documentos de servicios especializados identifican expresamente las características que faltan en las fuentes. No contienen tarifas, cuentas de pago, credenciales, historias de pacientes ni garantías de disponibilidad.

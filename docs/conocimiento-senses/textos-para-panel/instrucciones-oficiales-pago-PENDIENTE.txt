@@ -1,0 +1,12 @@
+PLANTILLA INTERNA: COMPLETAR ANTES DE PEGAR EN EL PANEL
+Los PDF no contienen medios, cuentas ni destinatarios oficiales suficientes para redactar instrucciones de transferencia.
+
+Medio de pago: [COMPLETAR]
+Banco o plataforma: [COMPLETAR]
+Titular o destinatario verificado: [COMPLETAR]
+Cuenta / CCI / identificador oficial: [COMPLETAR SEGÚN EL MEDIO]
+Moneda: soles (PEN).
+Referencia o dato administrativo para identificar la operación: [COMPLETAR]
+Canal autorizado para comunicar el comprobante o referencia: [COMPLETAR]
+
+El importe del adelanto es el indicado en la cotización aceptada. Caja debe comprobar la operación en la fuente financiera autorizada. El envío de un comprobante no confirma el pago ni la cita.

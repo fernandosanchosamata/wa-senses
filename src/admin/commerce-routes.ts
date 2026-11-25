@@ -3,9 +3,7 @@ import type { Env } from '../env';
 import { adminAuth } from './auth';
 import { layout } from './views/layout';
 import { CommerceRepo, economicBlock, money, type Offer, type Payment } from '../commerce/repo';
-import { seedOffers, knowledgeSeeds, sensesContext, sensesInstructions } from '../commerce/content';
 import { SettingsRepo } from '../db/settings';
-import { KbDocsRepo, indexDoc } from '../kb/docs';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 const inputStyle='width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--bg);color:var(--cream)';
@@ -37,21 +35,18 @@ commerceAdmin.get('/',async c=>{
   const body=`<h2 style="font-size:20px;font-weight:700;margin-bottom:8px">Servicios y tarifas</h2><p style="margin-bottom:20px">Consulta, precios y adelantos desde el catálogo. Los datos ausentes y contradictorios bloquean la cotización.</p>
   ${c.req.query('saved')?'<p role="status" style="color:var(--ok);margin-bottom:16px">Cambios guardados.</p>':''}
   <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:20px"><a class="bigbtn" style="${buttonStyle}" href="/admin/commercial/offer/new">Nuevo servicio / tarifa</a><a class="ghostbtn" style="padding:10px;border:1px solid var(--line)" href="/admin/commercial/payments">Caja y coordinación</a></div>
-  <div style="overflow:auto;border:1px solid var(--line);border-radius:12px;margin-bottom:24px"><table style="width:100%;text-align:left"><thead><tr><th style="padding:12px">Servicio / variante</th><th>Precio PEN</th><th>Estado</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" style="padding:24px">Aún no hay ofertas. Crea una o importa los datos documentados.</td></tr>'}</tbody></table></div>
+  <p style="margin-bottom:16px">Crea y edita cada servicio desde este panel. Para tarifas distintas por categoría, crea una variante por categoría con sus sesiones, inclusiones, precio y adelanto.</p>
+  <div style="overflow:auto;border:1px solid var(--line);border-radius:12px;margin-bottom:24px"><table style="width:100%;text-align:left"><thead><tr><th style="padding:12px">Servicio / variante</th><th>Precio PEN</th><th>Estado</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" style="padding:24px">Aún no hay servicios. Usa «Nuevo servicio / tarifa» para crear el primero.</td></tr>'}</tbody></table></div>
   <form method="post" action="/admin/commercial/settings" style="${card}"><h3 style="font-weight:600">Condiciones generales y pago</h3>
-  ${area('commercial_terms','Condiciones generales de contratación (pendientes en los PDF)',settings.commercial_terms)}
+  <label><input type="checkbox" name="senses_commercial_enabled" ${settings.senses_commercial_enabled==='1'?'checked':''}> Activar flujo comercial con coordinación humana</label>
+  <p>Activa cotización y aceptación con coordinación humana de la cita. Deshabilita la agenda autónoma y aplica las reglas de derivación y seguridad del flujo comercial. Configura también las instrucciones del agente.</p>
+  ${area('commercial_terms','Condiciones generales de contratación',settings.commercial_terms)}
   <p>Estas condiciones sirven como plantilla para cada tarifa. Se conserva la versión aceptada en cada cotización.</p>
   ${area('commercial_payment_instructions','Instrucciones oficiales de pago: medio, destinatario y cómo identificar la operación',settings.commercial_payment_instructions)}
   ${area('senses_safety_message','Mensaje de seguridad: recursos y responsables confirmados por SENSES',settings.senses_safety_message)}
   <p>No incluyas claves, contraseñas ni promesas de atención inmediata. La verificación de pago se realiza en Caja, no por lectura de comprobantes.</p>
   <button class="bigbtn" style="${buttonStyle}">Guardar condiciones e instrucciones</button></form>
-  <details style="${card}"><summary style="cursor:pointer;font-weight:600">Preparar contenido de SENSES desde los PDF</summary>
-  <p>Importa las tarifas documentadas sin sobrescribir registros editados. Adelantos y condiciones permanecen vacíos. Convenios y categorías solidarias se importan inactivos hasta definir su aplicación. No se resuelve la contradicción de la tarifa Máster.</p>
-  <form method="post" action="/admin/commercial/import-offers"><button class="bigbtn" style="${buttonStyle}">Importar catálogo documentado</button></form>
-  <p>Conserva el contexto existente y agrega las instrucciones de SENSES sin duplicarlas. Activa las reglas de coordinación humana. Revisa el resultado en Conocimiento y Flujo; un prompt manual existente debe volver al automático para utilizar estas instrucciones.</p>
-  <form method="post" action="/admin/commercial/import-context"><button class="bigbtn" style="${buttonStyle}">Preparar contexto e instrucciones</button></form>
-  <p>Los documentos explicativos se publican e indexan al importar. No incluyen precios; convenios y promociones pendientes quedan en el cuestionario para Gerencia.</p>
-  <form method="post" action="/admin/commercial/import-knowledge"><button class="bigbtn" style="${buttonStyle}">Importar documentos explicativos</button></form></details>`;
+  <section style="${card}"><h3 style="font-weight:600">Contexto y conocimiento</h3><p>El resumen del negocio y los documentos explicativos se escriben o pegan como texto en Conocimiento. Las reglas de comportamiento se editan en Mi Agente → Flujo → Agente → Instrucciones.</p><a href="/admin/kb">Editar contexto y documentos de conocimiento</a><a href="/admin/agente">Editar instrucciones del agente</a></section>`;
   return c.html(layout({title:'Servicios y tarifas',activeTab:'commercial',body,env:c.env}));
 });
 
@@ -86,19 +81,8 @@ commerceAdmin.post('/save',async c=>{
   await new CommerceRepo(c.env).save(offer);return c.redirect('/admin/commercial?saved=1');
 });
 commerceAdmin.post('/settings',async c=>{
-  const f=await c.req.formData();await new SettingsRepo(new CommerceRepo(c.env).db).setMany(Object.fromEntries(['commercial_terms','commercial_payment_instructions','senses_safety_message'].map(k=>[k,value(f,k).slice(0,12000)])));
+  const f=await c.req.formData();await new SettingsRepo(new CommerceRepo(c.env).db).setMany({...Object.fromEntries(['commercial_terms','commercial_payment_instructions','senses_safety_message'].map(k=>[k,value(f,k).slice(0,12000)])),senses_commercial_enabled:f.has('senses_commercial_enabled')?'1':'0'});
   return c.redirect('/admin/commercial?saved=1');
-});
-commerceAdmin.post('/import-offers',async c=>{const repo=new CommerceRepo(c.env);for(const o of seedOffers())if(!await repo.get(o.id))await repo.save(o);return c.redirect('/admin/commercial?saved=1');});
-commerceAdmin.post('/import-context',async c=>{
-  const repo=new SettingsRepo(new CommerceRepo(c.env).db),current=await repo.all();
-  await repo.setMany({senses_commercial_enabled:'1',...(!current.business_context?.trim()?{business_context:sensesContext}:{}),custom_instructions:current.custom_instructions?.includes(sensesInstructions)?current.custom_instructions:[current.custom_instructions,sensesInstructions].filter(Boolean).join('\n\n')});
-  return c.redirect('/admin/commercial?saved=1');
-});
-commerceAdmin.post('/import-knowledge',async c=>{
-  const repo=new KbDocsRepo(new CommerceRepo(c.env).db);
-  for(const seed of knowledgeSeeds){const id=`senses:${seed.id}`;if(!await repo.getById(id))await repo.upsert({id,title:seed.title,content:seed.content});await indexDoc(c.env,(await repo.getById(id))!);}
-  return c.redirect('/admin/kb');
 });
 
 commerceAdmin.get('/payments',async c=>{

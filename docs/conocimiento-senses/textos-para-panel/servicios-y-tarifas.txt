@@ -1,0 +1,375 @@
+REFERENCIA PARA INGRESO MANUAL EN SERVICIOS Y TARIFAS
+No pegar este archivo como documento de conocimiento. Crear una oferta por variante.
+Los adelantos, modalidades y condiciones ausentes deben completarse.
+
+Servicio: Primera consulta de orientación
+Categoría: Sin categoría definida
+Precio: PENDIENTE
+Sesiones: PENDIENTE
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Requerimientos 8.2 p.16: no extrapolar precio de consulta regular
+
+Servicio: Consulta o sesión regular
+Categoría: Junior
+Precio: S/ 80.00
+Sesiones: 1
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Paquete de evaluación psicológica
+Categoría: Junior
+Precio: S/ 450.00
+Sesiones: 6
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Evaluación para certificado en especie valorada
+Categoría: Junior
+Precio: S/ 150.00
+Sesiones: 2
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Informe psicológico terapéutico
+Categoría: Junior
+Precio: S/ 60.00
+Sesiones: PENDIENTE
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: primer paquete
+Categoría: Junior
+Precio: S/ 499.90
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: segundo paquete en adelante
+Categoría: Junior
+Precio: S/ 480.00
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Consulta o sesión regular
+Categoría: Máster
+Precio: S/ 90.00
+Sesiones: 1
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Paquete de evaluación psicológica
+Categoría: Máster
+Precio: S/ 499.90
+Sesiones: 6
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Evaluación para certificado en especie valorada
+Categoría: Máster
+Precio: S/ 150.00
+Sesiones: 2
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Informe psicológico terapéutico
+Categoría: Máster
+Precio: S/ 60.00
+Sesiones: PENDIENTE
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: primer paquete
+Categoría: Máster
+Precio: S/ 640.00
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: segundo paquete en adelante
+Categoría: Máster
+Precio: S/ 600.00
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Consulta o sesión regular
+Categoría: Senior
+Precio: S/ 99.90
+Sesiones: 1
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Paquete de evaluación psicológica
+Categoría: Senior
+Precio: S/ 499.90
+Sesiones: 6
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Evaluación para certificado en especie valorada
+Categoría: Senior
+Precio: S/ 150.00
+Sesiones: 2
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Informe psicológico terapéutico
+Categoría: Senior
+Precio: S/ 60.00
+Sesiones: PENDIENTE
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: primer paquete
+Categoría: Senior
+Precio: S/ 640.00
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Terapia: segundo paquete en adelante
+Categoría: Senior
+Precio: S/ 600.00
+Sesiones: 8
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: Protocolo B.4 p.347
+
+Servicio: Evaluación por convenio
+Categoría: Junior
+Precio: S/ 380.00
+Sesiones: 6
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.5 p.347: requiere convenio y elegibilidad
+
+Servicio: Evaluación por convenio
+Categoría: Máster
+Precio: PENDIENTE
+Sesiones: 6
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: Sí
+Fuente: P A.4.2 p.342: S/3800; B.5 p.347: S/380. Resolver contradicción
+
+Servicio: Terapia por convenio
+Categoría: Junior
+Precio: S/ 440.00
+Sesiones: 8
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.5 p.347: requiere convenio y elegibilidad
+
+Servicio: Terapia por convenio
+Categoría: Máster
+Precio: S/ 440.00
+Sesiones: 8
+Incluye informe: Sí
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.5 p.347: requiere convenio y elegibilidad
+
+Servicio: Evaluación e intervención: programa solidario
+Categoría: A
+Precio: S/ 240.00
+Sesiones: 6
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.6 p.348: requiere categoría asignada por humano
+
+Servicio: Evaluación e intervención: programa solidario
+Categoría: B
+Precio: S/ 210.00
+Sesiones: 6
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.6 p.348: requiere categoría asignada por humano
+
+Servicio: Evaluación e intervención: programa solidario
+Categoría: C
+Precio: S/ 150.00
+Sesiones: 6
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.6 p.348: requiere categoría asignada por humano
+
+Servicio: Evaluación e intervención: programa solidario
+Categoría: D
+Precio: S/ 120.00
+Sesiones: 6
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: No; requiere acceso validado por humanos
+Contradicción pendiente: No identificada
+Fuente: P B.6 p.348: requiere categoría asignada por humano
+
+Servicio: Orientación vocacional
+Categoría: Sin categoría definida
+Precio: PENDIENTE
+Sesiones: PENDIENTE
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: P A.3 p.342: ficha comercial por completar
+
+Servicio: Evaluación psicopedagógica
+Categoría: Sin categoría definida
+Precio: PENDIENTE
+Sesiones: PENDIENTE
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: P A.3 p.342: ficha comercial por completar
+
+Servicio: Lenguaje y comunicación
+Categoría: Sin categoría definida
+Precio: PENDIENTE
+Sesiones: PENDIENTE
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: P A.3 p.342: ficha comercial por completar
+
+Servicio: Atención familiar y de pareja
+Categoría: Sin categoría definida
+Precio: PENDIENTE
+Sesiones: PENDIENTE
+Incluye informe: No indicado como incluido
+Modalidad/sede: PENDIENTE
+Adelanto: PENDIENTE
+Condiciones: PENDIENTE
+Activo: Sí, solo informativo hasta completar condiciones
+Contradicción pendiente: No identificada
+Fuente: P A.3 p.342: ficha comercial por completar

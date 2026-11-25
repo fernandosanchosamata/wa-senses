@@ -1,6 +1,6 @@
 import { describe,it,expect,beforeAll,afterAll,beforeEach,vi } from 'vitest';
 import { createTestMiniflare } from '../helpers/miniflareSetup';
-import { CommerceRepo,economicBlock as economicBlockFor,type Offer } from '../../src/commerce/repo';
+import { CommerceRepo,type Offer } from '../../src/commerce/repo';
 import { SettingsRepo } from '../../src/db/settings';
 import { ConversationsRepo } from '../../src/db/conversations';
 import { MessagesRepo } from '../../src/db/messages';
@@ -87,25 +87,24 @@ describe('Senses commercial lifecycle',()=>{
     const bad=await adminApp.request('/commercial/save',{method:'POST',headers:{...auth,Origin:'https://evil.test'},body:new URLSearchParams({name:'Cambio'})},env);expect(bad.status).toBe(403);
     const res=await adminApp.request('/commercial',{headers:auth},env);expect(res.status).toBe(200);expect(await res.text()).toContain('Servicios y tarifas');
   });
-  it('imports documented offers without overwriting edits and preserves existing context',async()=>{
-    const post=(path:string)=>adminApp.request(path,{method:'POST',headers:auth},env);
-    expect((await post('/commercial/import-offers')).status).toBe(302);
-    expect(await repo.list()).toHaveLength(32);
-    const imported=(await repo.get('consulta-junior'))!;
-    expect(imported.price_minor).toBe(8000);
-    expect(economicBlockFor(imported)).toBe('advance_missing');
-    await repo.save({...imported,description:'Texto editado por el negocio'});
-    await post('/commercial/import-offers');
-    expect((await repo.get('consulta-junior'))?.description).toBe('Texto editado por el negocio');
-    expect((await repo.get('convenio-eval-master'))).toMatchObject({active:0,conflict:1,price_minor:null});
-    await new SettingsRepo(repo.db).set('business_context','Contexto existente');
-    await post('/commercial/import-context');
-    await post('/commercial/import-context');
+  it('supports manual offer entry and independent flow settings without fixed PDF imports',async()=>{
+    const post=(path:string,data:Record<string,string>={})=>adminApp.request(path,{method:'POST',headers:auth,body:new URLSearchParams(data)},env);
+    expect((await post('/commercial/save',{id:'manual',name:'Servicio nuevo',category:'Personalizada',sessions:'3',price:'125.90',advance:'25.90',terms:'Condiciones escritas desde el panel',active:'on'})).status).toBe(302);
+    expect(await repo.get('manual')).toMatchObject({name:'Servicio nuevo',category:'Personalizada',sessions:3,price_minor:12590,advance_minor:2590});
+    await new SettingsRepo(repo.db).setMany({business_context:'Contexto existente',custom_instructions:'Instrucciones existentes'});
+    expect((await post('/commercial/settings',{commercial_terms:'Condiciones generales editadas',commercial_payment_instructions:'Medio oficial confirmado',senses_safety_message:'Mensaje revisado',senses_commercial_enabled:'on'})).status).toBe(302);
     const settings=await new SettingsRepo(repo.db).all();
     expect(settings.business_context).toBe('Contexto existente');
-    expect(settings.custom_instructions.match(/Eres el asistente virtual comercial de SENSES/g)).toHaveLength(1);
+    expect(settings.custom_instructions).toBe('Instrucciones existentes');
+    expect(settings.commercial_terms).toBe('Condiciones generales editadas');
     const cfg=await resolveAgentConfig(env,['catalogQuery','scheduleAppointment']);
     expect(cfg.sensesCommercial).toBe(true);
     expect(cfg.enabledToolNames).toEqual(['catalogQuery']);
+    for(const path of ['import-offers','import-context','import-knowledge'])expect((await post('/commercial/'+path)).status).toBe(404);
+    const html=await (await adminApp.request('/commercial',{headers:auth},env)).text();
+    expect(html).not.toContain('desde los PDF');
+    expect(html).toContain('Nuevo servicio / tarifa');
+    await post('/commercial/settings',{});
+    expect((await resolveAgentConfig(env,['scheduleAppointment'])).sensesCommercial).toBe(false);
   });
 });

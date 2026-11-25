@@ -31,12 +31,12 @@
 
 1. Revisar respuestas del cuestionario. La primera orientación no tiene tarifa propia confirmada en los PDF; no se sustituye por la tarifa regular.
 2. Aplicar el esquema D1 actualizado antes de desplegar este código. El esquema contiene tablas nuevas creadas de forma idempotente, sin borrar datos existentes.
-3. Desplegar y abrir Servicios y tarifas. Usar “Importar catálogo documentado”. Esta acción no sobrescribe registros existentes.
-4. Usar “Preparar contexto e instrucciones”: conserva contexto existente y agrega el bloque SENSES a instrucciones existentes sin duplicarlo. Revisar los campos desde Conocimiento/Flujo; un prompt manual debe revisarse para volver al automático.
-5. “Importar documentos explicativos” crea e indexa doce documentos temáticos sin precios. Los originales exportados están en la [carpeta de contenidos](./conocimiento-senses/README.md). Reintentar no duplica documentos; una revisión posterior se edita desde el panel.
+3. Desplegar y abrir Servicios y tarifas. Crear manualmente servicios y variantes por categoría, usando como referencia los [textos preparados](./conocimiento-senses/textos-para-panel/LEEME.md). Los PDF no son una entrada del sistema.
+4. Pegar contexto e instrucciones en sus campos de Conocimiento/Flujo. Si existe un prompt manual, volver al automático. Activar «Flujo comercial con coordinación humana» desde Servicios y tarifas; esta opción no carga textos.
+5. Crear doce documentos temáticos en Conocimiento, pegando el contenido de cada .txt y pulsando Guardar e indexar. Sus revisiones se administran desde el panel, sin modificar archivos ni código.
 6. Completar condiciones generales e instrucciones oficiales de pago. Las condiciones generales son una plantilla para editar cada oferta: no reescriben automáticamente las ofertas ni contrataciones existentes.
 7. Editar cada oferta: sesiones/inclusiones, modalidad/sede, precio, adelanto y condiciones. Una oferta puede estar activa para consulta pero bloqueada para cotizar si faltan datos. El panel explica el bloqueo.
-8. Resolver la contradicción Máster antes de eliminar su bloqueo. Convenios y programa solidario quedan inactivos para no ofrecerlos como tarifas generales; un beneficio individual requiere gestión humana.
+8. Resolver la contradicción Máster antes de eliminar su bloqueo. Mantener convenios y programa solidario inactivos para no ofrecerlos como tarifas generales; un beneficio individual requiere gestión humana.
 9. Probar preguntas, cotización, aceptación explícita en un turno posterior, pago pendiente, verificación manual por Caja y coordinación. Solo el panel autenticado verifica pagos, nunca una herramienta del modelo.
 10. Caja debe comprobar importe y moneda en fuente financiera oficial y registrar referencia única y responsable. Se crea una tarea de coordinación de forma atómica con la verificación. Un fallo de aviso externo no elimina el pago ni la tarea.
 11. El equipo registra profesional, fecha, hora y zona solo después de confirmar la cita en su agenda oficial. Esta pantalla es un registro manual, no una sincronización nueva con un proveedor de agenda.
