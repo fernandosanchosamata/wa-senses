@@ -144,4 +144,26 @@ describe('Senses commercial lifecycle',()=>{
     await post('/commercial/settings',{});
     expect((await resolveAgentConfig(env,['scheduleAppointment'])).sensesCommercial).toBe(false);
   });
+  it('opens a modal and saves offers and settings as fragments without redirects',async()=>{
+    const headers={...auth,'HX-Request':'true'};
+    const modal=await (await adminApp.request('/commercial/offer/new',{headers},env)).text();
+    expect(modal).toContain('role="dialog"');
+    expect(modal).toContain('hx-post="/admin/commercial/save"');
+    expect(modal).not.toContain('<!DOCTYPE');
+    const save=await adminApp.request('/commercial/save',{method:'POST',headers,body:new URLSearchParams({id:'modal-test',name:'Consulta <especial>',price:'90.50',sessions:'2',active:'on'})},env);
+    expect(save.status).toBe(200);
+    expect(save.headers.get('Location')).toBeNull();
+    const html=await save.text();
+    expect(html).toContain('Consulta &lt;especial&gt;');
+    expect(html).toContain('id="commercial-catalog"');
+    expect(html).toContain('id="modal-root" hx-swap-oob="innerHTML"');
+    expect(await repo.get('modal-test')).toMatchObject({price_minor:9050,sessions:2});
+    const settings=await adminApp.request('/commercial/settings',{method:'POST',headers,body:new URLSearchParams({commercial_terms:'Condiciones desde modal'})},env);
+    expect(settings.status).toBe(200);
+    expect(settings.headers.get('Location')).toBeNull();
+    expect(await settings.text()).toContain('guardadas');
+    const invalid=await adminApp.request('/commercial/save',{method:'POST',headers,body:new URLSearchParams({id:'modal-test',name:'No guardar',price:'incorrecto'})},env);
+    expect(invalid.status).toBe(400);
+    expect(await repo.get('modal-test')).toMatchObject({name:'Consulta <especial>',price_minor:9050});
+  });
 });
