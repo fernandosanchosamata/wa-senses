@@ -421,7 +421,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     ];
     if (contactCollection && (contactCollection.mode !== "idle" || contactCollection.fields.name?.confirmed)) system.push({ role: "system", content: collectionInstructions(contactCollection) });
 
-    const knowledge = await knowledgeForTurn(this.env, combined, cfg.enabledToolNames.includes("searchKb"));
+    const knowledge = await knowledgeForTurn(this.env, combined, cfg.enabledToolNames.includes("searchKb"), history);
     if (knowledge) {
       system.push({ role: "system", content: knowledge.system });
       console.log("[knowledge]", { status: knowledge.result.status, count: knowledge.result.results.length, automatic: true });

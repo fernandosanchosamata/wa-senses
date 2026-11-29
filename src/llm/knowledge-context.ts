@@ -1,10 +1,26 @@
 import type { Env } from "../env";
 import { searchKnowledge } from "../tools/searchKb";
 
+type KnowledgeHistory = ReadonlyArray<{ role: string; content: string }>;
+const cleanText = (text: string) => text.replace(/\[IMAGE_URL:[^\]]*\]/g, '').trim();
+
+/** Resolve short follow-ups using customer messages, never assistant assertions. */
+export function knowledgeQuery(text: string, history: KnowledgeHistory = []): string {
+  const current = cleanText(text).slice(0, 2000);
+  if (current.length < 2) return current;
+  const normalized = current.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const followup = current.length <= 160 && /\b(explicame|explicalo|cuentame|cuentame mas|mas informacion|mas detalles|continua|sigue|eso|esa|ese|lo anterior|como (?:es|funciona|seria)|que (?:incluye|cuesta)|cuanto (?:cuesta|vale|dura)|es (?:presencial|virtual)|y (?:el|la|los|las))\b/.test(normalized);
+  if (!followup) return current;
+  const previous = history.filter(m => m.role === 'user').map(m => cleanText(m.content))
+    .filter(t => t.length >= 2 && t !== current).slice(-3);
+  const unique = [...new Set(previous)];
+  return unique.length ? `${unique.map(t => t.slice(0, 400)).join('\n')}\nConsulta actual: ${current}` : current;
+}
+
 /** Refresh evidence each turn so old assistant mistakes cannot suppress retrieval. */
-export async function knowledgeForTurn(env: Env, text: string, enabled: boolean) {
+export async function knowledgeForTurn(env: Env, text: string, enabled: boolean, history: KnowledgeHistory = []) {
   if (!enabled) return null;
-  const query = text.replace(/\[IMAGE_URL:[^\]]*\]/g, "").trim().slice(0, 2000);
+  const query = knowledgeQuery(text, history);
   if (query.length < 2) return null;
   const result = await searchKnowledge(env, query);
   return {

@@ -205,10 +205,10 @@ adminApp.post("/kb/test", async (c) => {
     } }]));
     const selected = createModel(c.env, "fast", cfg.llm);
     if (selected.provider === "openrouter") await checkOpenRouterModels([selected.modelId]);
-    const knowledge = await knowledgeForTurn(c.env, query, cfg.enabledToolNames.includes("searchKb"));
-    if (knowledge) calls.push({ tool: "searchKb", input: { query: knowledge.query, automatic: true }, result: knowledge.result });
     const conversationId = String(form.get("conversation_id") || "").trim().slice(0, 200);
     const history = conversationId ? await new MessagesRepo(new Db(c.env.DB)).lastN(conversationId, 20) : [];
+    const knowledge = await knowledgeForTurn(c.env, query, cfg.enabledToolNames.includes("searchKb"), history);
+    if (knowledge) calls.push({ tool: "searchKb", input: { query: knowledge.query, automatic: true }, result: knowledge.result });
     const messages = history.filter(m => m.content.trim()).map(m => ({ role: m.role === "owner" ? "assistant" : m.role === "tool" ? "user" : m.role, content: m.content }));
     messages.push({ role: "user", content: query });
     const system = [{ role: "system", content: cfg.systemPrompt }, ...(knowledge ? [{ role: "system", content: knowledge.system }] : [])];
