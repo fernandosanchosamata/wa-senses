@@ -27,7 +27,7 @@ import { loadLlmOverrides } from "../settings-loader";
 import { probeMessagesEndpoint } from "../http/egress";
 import type { Env } from "../env";
 import { adminAuth } from "./auth";
-import { layout, renderUpgrade } from "./views/layout";
+import { layout, renderUpgrade, renderBotStatus } from "./views/layout";
 import { isPro } from "../config";
 import { renderOverview } from "./views/overview";
 import {
@@ -125,6 +125,11 @@ adminApp.get("/", (c) => c.redirect("/admin/overview"));
 adminApp.get("/projects", (c) =>
   c.json({ current: c.env.BOT_NAME ?? "Mi bot", peers: parsePeerBots(c.env) }),
 );
+
+adminApp.get('/bot-status', async c => {
+  const paused = await new SettingsRepo(new Db(c.env.DB)).get(SETTING_KEYS.botPaused);
+  return c.html(renderBotStatus(paused === '1'));
+});
 
 // --- Read-only tabs ---------------------------------------------------------
 
@@ -421,7 +426,9 @@ adminApp.post("/agente/node/:id/save", async (c) => {
   }
 
   c.header("HX-Trigger", "canvas-refresh");
-  return c.html((await renderNodeModal(c.env, id, true)) + toastOob("✓ Guardado"));
+  const status = id === 'brain' && form.has('bot_paused')
+    ? renderBotStatus((await repo.get(SETTING_KEYS.botPaused)) === '1', true) : '';
+  return c.html((await renderNodeModal(c.env, id, true)) + toastOob("✓ Guardado") + status);
 });
 
 // Toggle a tool on/off (settings.disabled_tools). Returns the refreshed modal;

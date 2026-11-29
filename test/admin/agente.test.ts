@@ -211,14 +211,27 @@ describe("Mi Agente — node save (modals)", () => {
   });
 
   it("brain: toggles the global pause", async () => {
-    await adminApp.request(
+    const res = await adminApp.request(
       "/agente/node/brain/save",
       { method: "POST", headers: { ...AUTH, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ bot_paused: "1" }) },
       env,
     );
     expect(await settings.get(SETTING_KEYS.botPaused)).toBe("1");
+    const saved = await res.text();
+    expect(saved).toContain('id="bot-global-status"');
+    expect(saved).toContain('hx-swap-oob="outerHTML"');
+    expect(saved).toContain('BOT PAUSADO');
     const modal = await adminApp.request("/agente/node/brain", { headers: AUTH }, env);
     expect(await modal.text()).toContain("Reactivar el bot");
+    const status = await adminApp.request('/bot-status', { headers: AUTH }, env);
+    expect(status.headers.get('Cache-Control')).toBe('no-store');
+    expect(await status.text()).toContain('BOT PAUSADO');
+    const resumed = await adminApp.request('/agente/node/brain/save', {
+      method:'POST',headers:AUTH,body:new URLSearchParams({bot_paused:'0'}),
+    }, env);
+    expect(await resumed.text()).toContain('BOT ACTIVO');
+    expect(await (await adminApp.request('/bot-status',{headers:AUTH},env)).text()).toContain('BOT ACTIVO');
+    expect((await adminApp.request('/bot-status',{},env)).status).toBe(401);
   });
 
   it("unknown node id returns 404", async () => {

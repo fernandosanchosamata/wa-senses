@@ -361,6 +361,17 @@ function sidebar(activeTab: string, pro: boolean, niche: NichePack | null, env?:
   </aside>`;
 }
 
+/** Response automation status, not a health check of the Worker or channels. */
+export function renderBotStatus(paused?: boolean, oob = false): string {
+  const label = paused === undefined ? 'CONSULTANDO ESTADO' : paused ? 'BOT PAUSADO' : 'BOT ACTIVO';
+  const color = paused === undefined ? 'var(--dim)' : paused ? '#b45309' : 'var(--ok)';
+  const unavailable = "this.querySelector('[data-status-label]').textContent='ESTADO NO DISPONIBLE';this.querySelector('[data-status-dot]').style.cssText='width:8px;height:8px;border-radius:50%;background:var(--dim)'";
+  return `<div id="bot-global-status" class="live-pill" role="status" aria-live="polite" title="Estado de las respuestas automáticas; no indica disponibilidad de los canales" hx-get="/admin/bot-status" hx-trigger="${paused === undefined ? 'load, ' : ''}every 15s, bot-status-refresh from:body" hx-swap="outerHTML" hx-on::response-error="${unavailable}" hx-on::send-error="${unavailable}" ${oob ? 'hx-swap-oob="outerHTML"' : ''}>
+    <span data-status-dot style="width:8px;height:8px;border-radius:50%;background:${color}"></span>
+    <span data-status-label style="font-size:11px;font-weight:600;letter-spacing:.04em">${label}</span>
+  </div>`;
+}
+
 export function layout(opts: { title: string; activeTab: string; body: string; env?: Env; mainStyle?: string }): string {
   // Tier: si se pasa env, el nav Pro se bloquea para free. Sin env (ej. notFound)
   // se asume Pro para no ocultar nada por accidente.
@@ -393,10 +404,7 @@ export function layout(opts: { title: string; activeTab: string; body: string; e
           <h1 style="font-family:'Inter',sans-serif;font-weight:700;font-size:22px;margin:2px 0 0;letter-spacing:-.02em">${item.label}</h1>
         </div>
         <div id="proj-switcher" style="margin-left:auto"></div>
-        <div class="live-pill">
-          <span style="width:8px;height:8px;border-radius:50%;background:var(--ok);animation:pulse 1.8s ease-in-out infinite,ring 2s infinite"></span>
-          <span style="font-size:11px;font-weight:600;letter-spacing:.04em">BOT EN LÍNEA</span>
-        </div>
+        ${renderBotStatus()}
       </header>
       <main style="${mainStyle}">${opts.body}</main>
     </div>
