@@ -42,9 +42,6 @@ for(const doc of documents){
  const slug=mapping[doc.id]??`documento-${doc.id.replace(/[^a-zA-Z0-9-]/g,'')}`;
  const file=`conocimiento/${slug}.txt`;
  fs.writeFileSync(path.join(destination,file),doc.content,'utf8');
- // Keep the existing source copies coherent; no additional source claims added.
- const rag=path.join(root,'docs/conocimiento-senses/rag',slug+'.md');
- if(fs.existsSync(rag))fs.writeFileSync(rag,doc.content,'utf8');
  manifest.documents.push({id:doc.id,title:doc.title,file,updated_at:doc.updated_at,sha256:crypto.createHash('sha256').update(doc.content).digest('hex')});
 }
 const textFiles={

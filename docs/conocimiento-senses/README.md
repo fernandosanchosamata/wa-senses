@@ -1,24 +1,13 @@
-# Contenidos iniciales de SENSES
+# Contenidos y respaldos de SENSES
 
-24 de noviembre de 2026. Preparados a partir de los PDF del proyecto y del alcance acordado. Los datos presentes se consideran aprobados por instrucción del responsable del proyecto; los campos ausentes no se completan por suposición.
+El respaldo principal se mantiene en [Textos para el panel](./textos-para-panel/LEEME.md). Los conocimientos se conservan únicamente en [archivos TXT](./textos-para-panel/conocimiento/), sin una segunda carpeta de copias Markdown.
 
-- [Contexto esencial](./contexto-esencial.md): para el campo de Conocimiento, sin precios.
-- [Instrucciones permanentes](./instrucciones-senses.md): para Mi Agente → Flujo → Agente → Instrucciones.
-- Documentos RAG:
-  - [Primera consulta de orientación psicológica](./rag/primera-consulta.md)
-  - [Evaluación psicológica: finalidad y procedimiento](./rag/evaluacion.md)
-  - [Intervención psicológica y continuidad voluntaria](./rag/intervencion.md)
-  - [Solicitudes de atención para niños y adolescentes](./rag/menores.md)
-  - [Orientación vocacional](./rag/vocacional.md)
-  - [Evaluación psicopedagógica](./rag/psicopedagogia.md)
-  - [Lenguaje y comunicación: alcance de la información](./rag/lenguaje.md)
-  - [Atención familiar y de pareja](./rag/pareja-familia.md)
-  - [Informes y certificados psicológicos](./rag/informes-certificados.md)
-  - [Atención presencial, virtual y coordinación](./rag/modalidades.md)
-  - [Contratación, verificación del adelanto y coordinación humana](./rag/reservas.md)
-- [Cuestionario para Gerencia](../cuestionario-gerencia-senses.md): datos ausentes, contradicciones y convenios/promociones parciales. No es conocimiento para pacientes.
-- [Guía de implementación](../plan-implementacion-comercial-senses.md).
+- [Contexto esencial](./textos-para-panel/contexto-esencial.txt).
+- [Indicaciones del negocio para el asistente](./textos-para-panel/instrucciones-del-agente.txt).
+- [Instrucciones oficiales de pago](./textos-para-panel/instrucciones-oficiales-pago.txt).
+- [Configuración no secreta](./textos-para-panel/configuracion-asistente.txt).
+- [Manifiesto del respaldo](./textos-para-panel/respaldo-manifiesto.json): títulos, identificadores, fechas y huellas de verificación.
 
-La administración es manual desde el panel, sin importadores ligados a estos PDF. La entrega en texto plano y las instrucciones de carga están en [Textos para el panel](./textos-para-panel/LEEME.md). Los archivos Markdown se conservan como referencia documental. No existe sincronización automática entre estos archivos y D1.
+El bot utiliza D1 y Vectorize. No lee directamente estos archivos. Editar el panel actualiza el conocimiento publicado, pero no sincroniza los TXT locales; el respaldo se actualiza mediante [el script de exportación](../../scripts/backup-business-content.cjs).
 
-Las fuentes están indicadas dentro de cada documento. Los documentos de servicios especializados identifican expresamente las características que faltan en las fuentes. No contienen tarifas, cuentas de pago, credenciales, historias de pacientes ni garantías de disponibilidad.
+Los PDF son fuentes locales y están excluidos de Git. Los documentos antiguos de esta carpeta, fuera de los respaldos indicados, son referencias históricas y no deben utilizarse para restaurar datos vigentes sin revisarlos.
