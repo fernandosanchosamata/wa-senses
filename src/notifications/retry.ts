@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { Db } from "../db/client";
-import { loadNoticeConfig } from "./settings";
+import { loadNoticeConfig,noticeRecipients } from "./settings";
 import { NoticeStore, type NoticeEvent } from "./store";
 import { commercialHandoff } from "./commercial";
 import { notifyOwner } from "../tools/handoffHuman";
@@ -19,10 +19,12 @@ export async function retryNotice(env: Env, eventId: string) {
   }
   const updates: D1PreparedStatement[] = [];
   for (const job of jobs.filter(job => ["failed","not_configured","skipped"].includes(job.status) && job.channel !== "unconfigured")) {
+    if(event.kind==='support'&&job.channel!=='email')continue;
     const payload = JSON.parse(job.payload);
     if (job.channel === "email") {
-      if (!cfg.email || !env.RESEND_API_KEY || !cfg.to || !cfg.from) throw new Error("Completa la configuración de correo antes de reintentar.");
-      payload.to = cfg.to; payload.from = cfg.from;
+      if ((event.kind!=='support'&&!cfg.email) || !env.RESEND_API_KEY || !cfg.to || !cfg.from) throw new Error("Completa la configuración de correo antes de reintentar.");
+      const recipients=noticeRecipients(cfg.to);
+      payload.to = recipients.length===1?recipients[0]:recipients; payload.from = cfg.from;
     } else if (job.channel === "telegram") {
       if (!cfg.telegram || !env.TELEGRAM_BOT_TOKEN || !cfg.chat) throw new Error("Completa Telegram antes de reintentar.");
       payload.chat_id = cfg.chat;

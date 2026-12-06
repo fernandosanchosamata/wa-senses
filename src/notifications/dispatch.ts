@@ -1,7 +1,7 @@
 import type { Env } from "../env";
 import { Db } from "../db/client";
 import { isPro } from "../config";
-import { loadNoticeConfig, type NoticeConfig } from "./settings";
+import { loadNoticeConfig, noticeRecipients, type NoticeConfig } from "./settings";
 import { NoticeStore, type NoticeEvent, type NoticeJob } from "./store";
 
 export function conversationLink(env: Env, conversationId: string | null) {
@@ -15,7 +15,8 @@ export function conversationLink(env: Env, conversationId: string | null) {
 
 export async function noticeJobs(env: Env, config: NoticeConfig, text: string, subject: string, reason: string, ticketUrl: string) {
   const jobs: { channel: NoticeJob["channel"]; payload: unknown }[] = [];
-  if (config.email && env.RESEND_API_KEY && config.to && config.from) jobs.push({ channel: "email", payload: { from: config.from, to: config.to, subject, text } });
+  const recipients=noticeRecipients(config.to);
+  if (config.email && env.RESEND_API_KEY && recipients.length && config.from) jobs.push({ channel: "email", payload: { from: config.from, to: recipients.length===1?recipients[0]:recipients, subject, text } });
   if (config.telegram && env.TELEGRAM_BOT_TOKEN && config.chat) jobs.push({ channel: "telegram", payload: { chat_id: config.chat, text: text.slice(0,3900) } });
   const sid = config.twilioTemplate;
   if (isPro(env) && sid && env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_WA_FROM && env.OWNER_WA_NUMBER) jobs.push({ channel: "whatsapp", payload: { From: `whatsapp:${env.TWILIO_WA_FROM}`, To: `whatsapp:${env.OWNER_WA_NUMBER}`, ContentSid: sid, ContentVariables: JSON.stringify({ "1": reason, "2": subject.slice(0,150), "3": ticketUrl }) } });
@@ -23,18 +24,18 @@ export async function noticeJobs(env: Env, config: NoticeConfig, text: string, s
 }
 
 export async function dispatchNotice(env: Env, event: NoticeEvent, text: string, subject: string, config?: NoticeConfig) {
-  const cfg = config || await loadNoticeConfig(env);
+  const loaded = config || await loadNoticeConfig(env);
+  // Human handoffs always use Resend; without its secret they stay in the CRM.
+  const cfg=event.kind==='support'?{...loaded,email:!!env.RESEND_API_KEY,telegram:false,twilioTemplate:''}:loaded;
   const store = new NoticeStore(new Db(env.DB));
-  const jobs = event.kind === "support" && cfg.scope === "commercial" ? [] : await noticeJobs(env,cfg,text,subject,event.kind,conversationLink(env,event.conversation_id));
+  const jobs = await noticeJobs(env,cfg,text,subject,event.kind,conversationLink(env,event.conversation_id));
   await store.enqueue(event,jobs);
-  if (event.kind === "support" && cfg.scope === "commercial") {
-    await store.finish(`${event.id}:unconfigured`,"skipped",null,"Alcance: solo interesados comerciales");
-    const rows = await store.jobs(event.id);
-    return {outcomes:rows.map(job=>({id:job.id,channel:job.channel,status:job.status})),accepted:false,pausedUntil:null};
-  }
   const current = await store.jobs(event.id);
   for (const job of current) {
     if (job.status !== "pending") continue;
+    if(event.kind==='support'&&job.channel!=='email'){
+      await store.finish(job.id,'skipped',null,'Derivación registrada en el CRM; requiere Resend y destinatarios configurados.');continue;
+    }
     if (job.channel === "email" && (!cfg.email || !env.RESEND_API_KEY) || job.channel === "telegram" && (!cfg.telegram || !env.TELEGRAM_BOT_TOKEN)) {
       await store.finish(job.id,"not_configured",null,"Canal deshabilitado o falta su secreto"); continue;
     }
@@ -71,5 +72,5 @@ export async function dispatchNotice(env: Env, event: NoticeEvent, text: string,
     const row = await store.db.first<{paused_until: number|null}>("SELECT paused_until FROM conversations WHERE id=?",[event.conversation_id]);
     pausedUntil = row?.paused_until ?? null;
   }
-  return { outcomes: outcomes.map(job => ({ id:job.id,channel:job.channel,status:job.status })), accepted: outcomes.some(job => job.status === "sent"), pausedUntil };
+  return { outcomes: outcomes.map(job => ({ id:job.id,channel:job.channel,status:job.status })), accepted: outcomes.some(job => job.status === "sent"&&(event.kind!=='support'||job.channel==='email')), pausedUntil };
 }

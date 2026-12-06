@@ -41,6 +41,7 @@ const NAV: Section[] = [
     label: "Bandeja",
     items: [
       { id: "conversations", label: "Conversaciones", href: "/admin/conversations", icon: "messages-square" },
+      { id: "pipeline", label: "Pipeline de clientes", href: "/admin/pipeline", icon: "columns-3" },
       { id: "leads", label: "Leads", href: "/admin/leads", icon: "user-plus" },
       { id: "tickets", label: "Tickets", href: "/admin/tickets", icon: "life-buoy" },
     ],
@@ -48,7 +49,6 @@ const NAV: Section[] = [
   {
     label: "Mi Agente",
     items: [
-      { id: "agente", label: "Flujo", href: "/admin/agente", icon: "workflow" },
       { id: "kb", label: "Conocimiento", href: "/admin/kb", icon: "book-open" },
       { id: "commercial", label: "Servicios y tarifas", href: "/admin/commercial", icon: "tag" },
       { id: "mejoras", label: "Mejoras", href: "/admin/mejoras", icon: "sparkles" },

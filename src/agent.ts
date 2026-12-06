@@ -16,10 +16,19 @@ import { monthIaCostUsd, applyBudgetGuard } from "./budget";
 import { CustomerFactsRepo } from "./db/facts";
 import { createModel, llmCredentialValues } from "./llm/provider";
 import { formatLlmError } from "./llm/errorDetail";
-import { runLlmTurn } from "./llm/runTurn";
+import { runLlmTurn, isReadOnlyTool } from "./llm/runTurn";
 import { sensesGuard } from "./commerce/guard";
 import { administrativeMemoryFact } from "./commerce/privacy";
-import { commercialToolReply } from "./commerce/replies";
+import { commercialToolReply, catalogReply } from "./commerce/replies";
+import { contextualCatalogRequest, loadCatalogContext, currentCatalogFacts, cancelsCatalog } from './commerce/catalog-context';
+import { selectedOffer } from './commerce/selection';
+import { isExplicitAcceptance } from './commerce/acceptance';
+import { observeAdvice,saveAdvice } from './commerce/advice';
+import { handoffReturning } from './commerce/returning';
+import { publicCommercialText } from './commerce/public-offers';
+import { registrationTurn,storeSenderPhone } from './commerce/registration';
+import { CommerceRepo } from './commerce/repo';
+import { saveReceipt } from './commerce/receipts';
 import { costOfUsage } from "./pricing";
 import type { ChannelId } from "./channels/shared";
 import { maskTelegramToken } from "./telegramFiles";
@@ -30,6 +39,8 @@ import { withIdentity } from "./identity";
 import { prepareContactTurn, saveConfirmedContact } from "./contacts/turn";
 import { collectionInstructions, type ContactCollection } from "./contacts/collection";
 import { commercialHandoff, commercialReply } from "./notifications/commercial";
+import { humanHandoffReply } from './notifications/handoff-reply';
+import { welcomeForGreeting } from './commerce/welcome';
 
 export interface SupportAgentState {
   conversationId: string | null;
@@ -48,6 +59,7 @@ export interface AgentIncomingPayload {
   channel: string;
   channelUserId: string;
   displayName?: string;
+  senderPhone?: string;
   text?: string;
   audioUrl?: string;
   imageUrl?: string;
@@ -81,6 +93,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       payload.channelUserId,
       payload.displayName,
     );
+    if(!payload.isOwnerMessage&&payload.senderPhone)await storeSenderPhone(db,conv.id,payload.senderPhone);
     this.setState({
       ...this.state,
       channel: payload.channel,
@@ -293,20 +306,115 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     // Build tools registry (tier-gated in buildTools)
+    const receiptContext=lastUserMsg?{messageId:lastUserMsg.id,images:Array.isArray(aiMessages.at(-1)?.content)?aiMessages.at(-1).content.filter((p:any)=>p.type==='image'):[]}:undefined;
     const tools = buildTools({
       env: this.env,
       getConversationId: () => convId,
-      receiptContext:lastUserMsg?{messageId:lastUserMsg.id,images:Array.isArray(aiMessages.at(-1)?.content)?aiMessages.at(-1).content.filter((p:any)=>p.type==='image'):[]}:undefined,
+      receiptContext,
     });
     const toolNames = Object.keys(tools);
 
     // Resolve effective config (D1 settings overlaid on env defaults).
     const cfg = await resolveAgentConfig(this.env, toolNames);
+    const commercialAdvice=cfg.sensesCommercial?await observeAdvice(db,convId,combined):undefined;
 
     const guardedReply = await sensesGuard(this.env, convId, combined);
     if (guardedReply) {
       await msgs.append(convId, 'assistant', guardedReply);
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[guardedReply]},this.env);
+      return;
+    }
+
+    // Capture an image sent against a pending payment before invoking the LLM.
+    // Extraction may enrich it later, but an LLM outage must not lose the image.
+    let capturedReceiptReply:string|undefined;
+    let capturedReceiptDiagnostic:unknown;
+    if(cfg.sensesCommercial&&cfg.enabledToolNames.includes('submitPaymentReceipt')&&receiptContext?.images.length){
+      const pending=await new CommerceRepo(this.env).db.first("SELECT id FROM commercial_payments WHERE conversation_id=? AND status='pending' LIMIT 1",[convId]);
+      if(pending){
+        try{
+          const result=await saveReceipt(this.env,convId,receiptContext,{imageIndex:0,amount:null,currency:null,recipient:null,date:null,time:null,operation:null,method:null});
+          if('receiptId' in result){
+            capturedReceiptReply=commercialToolReply('submitPaymentReceipt',result);
+            capturedReceiptDiagnostic={toolName:'submitPaymentReceipt',automatic:true,status:result.status,receiptId:result.receiptId};
+          }
+        }catch(error){console.error('[receiptCapture]',formatLlmError(error,llmCredentialValues(this.env,cfg.llm)));}
+      }
+    }
+
+    if(commercialAdvice?.visit==='returning'){
+      const handoff=await handoffReturning(this.env,convId);
+      if(handoff&&!capturedReceiptReply){
+        await msgs.append(convId,'assistant',handoff,{toolCalls:[{toolName:'returningHandoff',status:'registered'}]});
+        await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[handoff]},this.env);
+        return;
+      }
+    }
+
+    if(cfg.sensesCommercial&&commercialAdvice?.visit!=='returning'&&!capturedReceiptReply&&!receiptContext?.images.length){
+      const registrationReply=await registrationTurn(db,convId,combined);
+      if(registrationReply){
+        await msgs.append(convId,'assistant',registrationReply,{toolCalls:[{toolName:'commercialRegistration',status:'collecting'}]});
+        await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[registrationReply]},this.env);
+        return;
+      }
+    }
+
+    const welcome=!capturedReceiptReply&&!receiptContext?.images.length?welcomeForGreeting(combined):null;
+    if(welcome){
+      await msgs.append(convId,'assistant',welcome,{toolCalls:[{toolName:'welcomeGreeting',automatic:true,status:'sent'}]});
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[welcome]},this.env);
+      return;
+    }
+
+    // Consent to the latest actual proposal is deterministic, including delivery
+    // of official payment instructions, even if the model is unavailable.
+    const previousCommercialMessage=cfg.sensesCommercial?await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[convId]):null;
+    if(!capturedReceiptReply&&cfg.enabledToolNames.includes('acceptQuote')&&isExplicitAcceptance(combined)&&(!cfg.sensesCommercial||previousCommercialMessage?.content.includes('Precio total:'))){
+      const repo=new CommerceRepo(this.env);
+      const proposal=await repo.db.first<{id:string}>("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
+      if(proposal){
+        const result=await repo.accept(convId,proposal.id);
+        let reply=commercialToolReply('acceptQuote',result)!;
+        if('paymentId' in result){const question=await registrationTurn(db,convId,'',true);if(question)reply+=`\n\n${question}`;}
+        const diagnostic={toolName:'acceptQuote',input:{quoteId:proposal.id},automatic:true,status:'error' in result?result.error:result.status};
+        await msgs.append(convId,'assistant',reply,{toolCalls:[diagnostic]});
+        await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1)},this.env);
+        return;
+      }
+    }
+
+    // Explicit catalog listings are read-only and do not depend on an LLM call.
+    // Run after the safety/administrative guard and honor the dashboard toggle.
+    const catalogContext=cfg.enabledToolNames.includes('catalogQuery')?await loadCatalogContext(new CommerceRepo(this.env),convId):null;
+    const catalogIntent=capturedReceiptReply?{}:contextualCatalogRequest(combined,catalogContext);
+    const resumeAdvice=commercialAdvice?.pendingQuery && (commercialAdvice.visit||commercialAdvice.unsure||commercialAdvice.understoodOfferId);
+    const directCatalogQuery = catalogIntent.query??(resumeAdvice?commercialAdvice!.pendingQuery!:null);
+    if(resumeAdvice&&commercialAdvice){delete commercialAdvice.pendingQuery;await saveAdvice(db,convId,commercialAdvice);}
+    if(catalogIntent.clarification&&cfg.enabledToolNames.includes('catalogQuery')){
+      await msgs.append(convId,'assistant',catalogIntent.clarification);
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[catalogIntent.clarification]},this.env);
+      return;
+    }
+    const selected=!capturedReceiptReply&&directCatalogQuery===null&&cfg.enabledToolNames.includes('quoteService')?await selectedOffer(new CommerceRepo(this.env),convId,combined):null;
+    if(selected){
+      const result=await tools.quoteService.execute({offerId:selected});
+      const reply=commercialToolReply('quoteService',result)!;
+      await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:selected},quoteId:result.quoteId,status:result.error??'presented'}]});
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1)},this.env);
+      return;
+    }
+    if (directCatalogQuery !== null && cfg.enabledToolNames.includes('catalogQuery') && tools.catalogQuery?.execute) {
+      const started = Date.now();
+      const result = await tools.catalogQuery.execute({query:directCatalogQuery});
+      const reply = catalogReply(result) ?? (result?.status==='not_found'
+        ? 'No encontré coincidencias con esa descripción en el catálogo. ¿Qué servicio quieres consultar?'
+        : 'No pude consultar el catálogo en este momento. Por favor, inténtalo nuevamente; no se ha registrado una solicitud ni un pago.');
+      const diagnostic = {toolName:'catalogQuery',input:{query:directCatalogQuery},automatic:true,status:result?.status??'error',pendingCount:result?.pendingCount??0,needsAge:result?.needsAge??false,resultCount:result?.matches?.length??0,offerIds:(result?.matches??[]).map((offer:any)=>offer.id),durationMs:Date.now()-started};
+      console.log('[directCatalog]',{conversationId:convId,...diagnostic});
+      await msgs.append(convId,'assistant',reply,{toolCalls:[diagnostic]});
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1),interChunkDelayMs:cfg.interChunkDelayMs},this.env);
+      this.setState({...this.state,toolCallsInLast2Turns:1});
       return;
     }
 
@@ -342,16 +450,22 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // Honor the dashboard's tool toggles: the prompt already only advertises
     // enabled tools (settings-loader), so the registry must match.
     const enabledTools = Object.fromEntries(
-      Object.entries(buildTools({ env: withIdentity(this.env, cfg.identity), getConversationId: () => convId })).filter(([name]) => cfg.enabledToolNames.includes(name)),
+      Object.entries(buildTools({ env: withIdentity(this.env, cfg.identity), getConversationId: () => convId, receiptContext })).filter(([name]) => cfg.enabledToolNames.includes(name)),
     );
     let leadCaptureRejected = false;
     let contactActionReply: string | undefined;
-    let commercialActionReply: string | undefined;
+    let commercialActionReply: string | undefined=capturedReceiptReply;
+    let catalogFallback: string | undefined;
+    const catalogDiagnostics:unknown[]=capturedReceiptDiagnostic?[capturedReceiptDiagnostic]:[];
+    let incompleteReply = false;
     const authoritativeAmounts=new Set<number>();
     if(enabledTools.catalogQuery?.execute){
       const execute=enabledTools.catalogQuery.execute;
       enabledTools.catalogQuery={...enabledTools.catalogQuery,execute:async(...args:any[])=>{
         const result=await execute(...args);
+        catalogFallback=catalogReply(result);
+        catalogDiagnostics.push({toolName:'catalogQuery',input:args[0],status:result?.status??'error',offerIds:(result?.matches??[]).map((offer:any)=>offer.id),pendingCount:result?.pendingCount??0,needsAge:result?.needsAge??false,resultCount:result?.matches?.length??0});
+        console.log('[catalogQuery]', {conversationId:convId,status:result?.status,count:result?.matches?.length??0,offers:(result?.matches??[]).map((offer:any)=>({id:offer.id,block:offer.block}))});
         for(const offer of result?.matches??[]) for(const amount of [offer.priceMinor,offer.advanceMinor]) if(typeof amount==='number')authoritativeAmounts.add(amount);
         return result;
       }};
@@ -360,7 +474,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       const execute=enabledTools[name].execute;
       enabledTools[name]={...enabledTools[name],execute:async(...args:any[])=>{
         const result=await execute(...args);
-        commercialActionReply=commercialToolReply(name,result);
+        if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=commercialToolReply(name,result);
+        if(name==='acceptQuote'&&result?.paymentId){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply+=`\n\n${question}`;}
+        catalogDiagnostics.push({toolName:name,input:args[0],status:result?.error??result?.status??'success',quoteId:result?.quoteId,paymentId:result?.paymentId,receiptId:result?.receiptId});
         return result;
       }};
     }
@@ -370,7 +486,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         const result = await execute(...args);
         if (result && typeof result === "object" && "error" in result && name === "captureLead") leadCaptureRejected = true;
         else if (result?.leadId) contactActionReply = commercialReply({accepted:result.accepted === true,pausedUntil:result.pausedUntil || null});
-        else if (result?.ticketId) contactActionReply = result.accepted ? "Tu solicitud de atención humana quedó registrada y se envió un aviso al equipo. No hay confirmación de lectura ni de disponibilidad inmediata." : "Tu solicitud de atención humana quedó registrada en un ticket del panel. No pude confirmar un aviso externo ni la disponibilidad de un asesor.";
+        else if (result?.ticketId) contactActionReply = humanHandoffReply(result,JSON.stringify(args[0]??{}));
         return result;
       } };
     }
@@ -419,12 +535,20 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           : {}),
       },
     ];
+    if(cfg.sensesCommercial)system.push({role:'system',content:'Estado comercial factual: '+JSON.stringify(commercialAdvice??{})});
+    if(catalogContext)system.push({role:'system',content:`Contexto administrativo de la última consulta de catálogo (no constituye aceptación): ${JSON.stringify(catalogContext)}. Reutiliza el servicio conocido al interpretar continuaciones; si la selección es ambigua, pide aclaración. Consulta datos vigentes antes de cotizar.`});
     if (contactCollection && (contactCollection.mode !== "idle" || contactCollection.fields.name?.confirmed)) system.push({ role: "system", content: collectionInstructions(contactCollection) });
 
     const knowledge = await knowledgeForTurn(this.env, combined, cfg.enabledToolNames.includes("searchKb"), history);
     if (knowledge) {
       system.push({ role: "system", content: knowledge.system });
       console.log("[knowledge]", { status: knowledge.result.status, count: knowledge.result.results.length, automatic: true });
+    }
+
+    if(cfg.enabledToolNames.includes('catalogQuery')&&!cancelsCatalog(combined)){
+      const facts=await currentCatalogFacts(new CommerceRepo(this.env),catalogContext,commercialAdvice?.consultedService);
+      if(facts.length)console.log('[catalogFacts]',{conversationId:convId,offerIds:facts.map(offer=>offer.id),modalities:facts.map(offer=>offer.modality)});
+      if(facts.length)system.push({role:'system',content:`Datos vigentes del catálogo de los servicios consultados previamente (no implican selección, aceptación ni cita): ${JSON.stringify(facts)}. Úsalos cuando la pregunta continúe sobre esos servicios; no los apliques a un servicio distinto. Si active es false, conflict es true o expired es true, solicita revisión del dato afectado. La modalidad no vacía del servicio activo y vigente está definida: si dice Presencial, informa que es presencial, sin añadir «o modalidad que confirme el equipo» ni ofrecer virtual. El equipo confirma profesional y horario; eso no vuelve incierta la modalidad registrada. Los textos generales del conocimiento y el historial no invalidan estos campos. No inventes duración ni otras inclusiones a partir de una consulta diferente. Para precios o contratación utiliza catalogQuery y quoteService.`});
     }
 
     // Customer memory (flywheel): facts extracted by the insights analyzer are
@@ -454,12 +578,14 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     let toolCallCount = 0;
     let toolCallsMade: { toolName: string; input: unknown }[] = [];
     let usedModelId = modelId;
+    const turnDiagnostics:unknown[]=[];
 
     // Corre el loop del LLM con un modelo dado; deja los resultados en las vars.
     let toolsStarted = false;
     const credentialValues = llmCredentialValues(this.env, cfg.llm);
     const attempt = async (m: any, provider = activeProvider, id = modelId) => {
       const startedAt = Date.now();
+      try {
       if (provider === "openrouter") await checkOpenRouterModels([id], aiMessages.some(message => Array.isArray(message.content) && message.content.some((part: any) => part.type === "image")));
       const turn = await runLlmTurn({
         model: m,
@@ -469,10 +595,12 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         stopWhen: ({ steps }) => steps.length >= 6,
         timeoutMs: Math.max(1, (cfg.llm.timeoutMs ?? 20_000) - (Date.now() - startedAt)),
         secretValues: credentialValues,
+        onDiagnostic: diagnostic=>turnDiagnostics.push({toolName:'llmDiagnostic',provider,model:id,...diagnostic}),
         onToolStart: (toolName, input) => { toolsStarted = true; toolCallsMade.push({ toolName, input }); },
         ...(cfg.temperature !== undefined ? { temperature: cfg.temperature } : {}),
       });
       assistantText = turn.text;
+      incompleteReply = !!turn.incomplete;
       inputTokens = turn.inputTokens;
       outputTokens = turn.outputTokens;
       cachedTokens = turn.cachedTokens;
@@ -480,11 +608,16 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       // Persist what the agent DID (not just what it said): tool name + input,
       // feeding the dashboard's thread chips, stats and the Mi Agente counters.
       toolCallsMade = turn.toolCallsMade;
+      } catch(error) {
+        turnDiagnostics.push({toolName:'llmDiagnostic',stage:'attempt_failed',provider,model:id,durationMs:Date.now()-startedAt,error:formatLlmError(error,credentialValues).slice(0,1500)});
+        throw error;
+      }
     };
 
     try {
       await attempt(model);
     } catch (e: unknown) {
+      incompleteReply = true;
       console.error("[SupportAgent] primary failed:", formatLlmError(e, credentialValues));
       assistantText = "Algo falló de mi lado, intenta de nuevo en un momento.";
       if (!toolsStarted) {
@@ -502,10 +635,14 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         }
       }
       if (toolsStarted && assistantText === "Algo falló de mi lado, intenta de nuevo en un momento.") {
-        assistantText = "No pude completar la respuesta. Tu solicitud puede haberse registrado; por favor espera a que un asesor confirme antes de repetirla.";
+        assistantText = toolCallsMade.some(call => !isReadOnlyTool(call.toolName))
+          ? "No pude completar la respuesta. Tu solicitud puede haberse registrado; por favor espera a que un asesor confirme antes de repetirla."
+          : "No pude completar la consulta en este momento. Puedes pedirme que vuelva a consultar las opciones; esta consulta no registra una solicitud ni un pago.";
       }
     }
 
+    if (incompleteReply && catalogFallback && !toolCallsMade.some(call=>!isReadOnlyTool(call.toolName))) assistantText = catalogFallback;
+    if(capturedReceiptReply){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply=(commercialActionReply??capturedReceiptReply)+`\n\n${question}`;}
     if (commercialActionReply) assistantText = commercialActionReply;
     if(cfg.sensesCommercial&&!commercialActionReply){
       const amounts=[...assistantText.matchAll(/S\s*\/\s*(\d+(?:[.,]\d{1,2})?)/gi)].map(m=>Math.round(Number(m[1].replace(',','.'))*100));
@@ -518,14 +655,16 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     // Persist assistant message (with usage + model_used + tool calls)
+    // Offer renderers already hide tiers. Preserve official payment details and names verbatim.
+    if(cfg.sensesCommercial&&!commercialActionReply&&!contactActionReply)assistantText=publicCommercialText(assistantText);
     await msgs.append(convId, "assistant", assistantText, {
       modelUsed: usedModelId,
       inputTokens,
       outputTokens,
       cachedInputTokens: cachedTokens,
       toolCalls: knowledge
-        ? [{ toolName: "searchKb", input: { query: knowledge.query, automatic: true }, status: knowledge.result.status, resultCount: knowledge.result.results.length }, ...toolCallsMade]
-        : toolCallsMade.length > 0 ? toolCallsMade : undefined,
+        ? [{ toolName: "searchKb", input: { query: knowledge.query, automatic: true }, status: knowledge.result.status, resultCount: knowledge.result.results.length }, ...toolCallsMade,...catalogDiagnostics,...turnDiagnostics]
+        : [...toolCallsMade,...catalogDiagnostics,...turnDiagnostics],
     });
 
     // Update state for next turn
@@ -535,7 +674,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     });
 
     // Chunk + send via the channel adapter
-    const chunks = chunkReply(assistantText, cfg.maxChunks);
+    const chunks = chunkReply(assistantText, commercialActionReply||catalogFallback===assistantText?1:cfg.maxChunks);
     const channel = this.state.channel as ChannelId;
     const adapter = pickAdapter(channel);
     await adapter.sendReply(

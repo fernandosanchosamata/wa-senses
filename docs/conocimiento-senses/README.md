@@ -16,7 +16,6 @@
   - [Informes y certificados psicológicos](./rag/informes-certificados.md)
   - [Atención presencial, virtual y coordinación](./rag/modalidades.md)
   - [Contratación, verificación del adelanto y coordinación humana](./rag/reservas.md)
-  - [Programa de acceso solidario](./rag/solidario.md)
 - [Cuestionario para Gerencia](../cuestionario-gerencia-senses.md): datos ausentes, contradicciones y convenios/promociones parciales. No es conocimiento para pacientes.
 - [Guía de implementación](../plan-implementacion-comercial-senses.md).
 

@@ -3,6 +3,10 @@ CREATE TABLE IF NOT EXISTS commercial_offers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   category TEXT NOT NULL DEFAULT '',
+  audiences TEXT NOT NULL DEFAULT '',
+  age_min INTEGER,
+  age_max INTEGER,
+  category_description TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
   modality TEXT NOT NULL DEFAULT '',
   sessions INTEGER,
@@ -76,6 +80,18 @@ CREATE TABLE IF NOT EXISTS commercial_coordination (
   appointment_zone TEXT,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS commercial_pipeline_interests (
+  conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  evidence TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS commercial_receipt_reviews (
+  receipt_id TEXT PRIMARY KEY REFERENCES payment_receipts(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL,
+  started_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_interests_created ON commercial_pipeline_interests(created_at);
 CREATE TABLE IF NOT EXISTS communication_preferences (
   conversation_id TEXT PRIMARY KEY,
   promotional_opt_in INTEGER NOT NULL DEFAULT 0,
@@ -148,6 +164,13 @@ CREATE TABLE IF NOT EXISTS tickets (
   FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_one_active_conversation ON tickets(conversation_id)
+ WHERE conversation_id IS NOT NULL AND status!='resolved';
+CREATE TABLE IF NOT EXISTS conversation_analysis_locks (
+ conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+ token TEXT NOT NULL,
+ expires_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS admin_emails (
   email TEXT PRIMARY KEY,

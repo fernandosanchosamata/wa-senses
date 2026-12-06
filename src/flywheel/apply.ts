@@ -72,35 +72,5 @@ export async function autoApplyPending(env: Env): Promise<{ applied: number; lef
   const proposed = await repo.listProposed();
   // Institutional sales, privacy and safety rules need explicit review. PDF
   // approval does not authorize publication of policies inferred from chats.
-  const senses = await db.first<{value:string}>("SELECT value FROM settings WHERE key='senses_commercial_enabled'");
-  if (senses?.value === '1') return {applied:0,left:proposed.length};
-  let applied = 0;
-
-  for (const s of proposed) {
-    let payload: { content?: unknown } = {};
-    try {
-      payload = JSON.parse(s.payload);
-    } catch {
-      continue;
-    }
-    const safe =
-      s.kind === "leccion" ||
-      (s.kind === "kb_entry" &&
-        typeof payload.content === "string" &&
-        !payload.content.includes("[COMPLETA"));
-    if (!safe) continue;
-
-    const ok = await applySuggestion(env, s.id);
-    if (ok) {
-      applied++;
-      await db.run(
-        "UPDATE improvement_suggestions SET evidence = COALESCE(evidence, '') || ' · aplicada en automático (copiloto)' WHERE id = ?",
-        [s.id],
-      );
-    }
-  }
-
-  const left = (await repo.listProposed()).length;
-  if (applied > 0) console.log(`[copiloto] auto-aplicadas: ${applied}, esperando al dueño: ${left}`);
-  return { applied, left };
+  return {applied:0,left:proposed.length};
 }

@@ -28,7 +28,7 @@ export const SETTING_KEYS = {
   // BYO-LLM (dashboard "Modelo de IA"): the owner plugs their own provider,
   // API key and/or concrete model. Empty = the instance's env defaults.
   llmProvider: "llm_provider", // "" (auto) | anthropic | openai
-  llmApiKey: "llm_api_key", // owner's API key; empty = use the env key
+  llmApiKey: "llm_api_key", // legacy; never read or written by the application
   llmModel: "llm_model", // concrete model id; empty = auto tiers (fast⇄smart)
   llmFastModel: "llm_fast_model",
   llmSmartModel: "llm_smart_model",
@@ -39,7 +39,7 @@ export const SETTING_KEYS = {
 
 export type SettingKey = (typeof SETTING_KEYS)[keyof typeof SETTING_KEYS];
 
-/** One server-side credential per provider. Never prefill these values in HTML. */
+/** Legacy credential names for cleanup only. Storage in D1 is forbidden. */
 export const LLM_API_KEY_SETTINGS = {
   google: "llm_api_key_google",
   openrouter: "llm_api_key_openrouter",
@@ -65,6 +65,7 @@ export class SettingsRepo {
   }
 
   async set(key: string, value: string): Promise<void> {
+    if (key.startsWith("llm_")) throw new Error("LLM configuration must use Worker variables and secrets");
     await this.db.run(
       `INSERT INTO settings (key, value, updated_at)
        VALUES (?, ?, ?)
@@ -75,6 +76,7 @@ export class SettingsRepo {
 
   async setMany(values: Record<string, string>): Promise<void> {
     const entries = Object.entries(values);
+    if (entries.some(([key]) => key.startsWith("llm_"))) throw new Error("LLM configuration must use Worker variables and secrets");
     if (!entries.length) return;
     const now = Date.now();
     await this.db.d1.batch(entries.map(([key, value]) => this.db.d1.prepare(
@@ -84,7 +86,7 @@ export class SettingsRepo {
 
   async all(): Promise<Record<string, string>> {
     const rows = await this.db.all<SettingRow>(
-      "SELECT key, value FROM settings",
+      "SELECT key, value FROM settings WHERE substr(key, 1, 4) <> 'llm_'",
     );
     const out: Record<string, string> = {};
     for (const row of rows) {

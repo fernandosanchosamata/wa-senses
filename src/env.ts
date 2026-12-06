@@ -25,6 +25,9 @@ export interface Env {
   // If unset and only OPENAI_API_KEY is present, auto-selects "openai".
   // (Voice transcription + embeddings always run on Cloudflare Workers AI.)
   LLM_PROVIDER?: "anthropic" | "openai" | "xai" | "google" | "openrouter";
+  LLM_FALLBACK_PROVIDER?: string;
+  LLM_FALLBACK_MODEL?: string;
+  LLM_TIMEOUT_MS?: string;
   GOOGLE_API_KEY?: string;
   GOOGLE_MODEL_FAST?: string;
   GOOGLE_MODEL_SMART?: string;

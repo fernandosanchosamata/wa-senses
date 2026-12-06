@@ -2,6 +2,7 @@ import { Db } from '../db/client';
 import { SettingsRepo } from '../db/settings';
 import type { Env } from '../env';
 import { handoffHumanTool } from '../tools/handoffHuman';
+import { humanHandoffReply } from '../notifications/handoff-reply';
 
 export const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export function safetyRequest(text:string) {
@@ -16,9 +17,8 @@ export function administrativeRequest(text:string) {
 export async function sensesGuard(env:Env,conversationId:string,text:string):Promise<string|null> {
   const db=new Db(env.DB),settings=await new SettingsRepo(db).all();
   const t=normalize(text);
-  const enabled=settings.senses_commercial_enabled==='1';
-  const openSafety=enabled?await db.first<{id:string}>("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]):null;
-  const safety=enabled&&(safetyRequest(text)||!!openSafety);
+  const openSafety=await db.first<{id:string}>("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]);
+  const safety=safetyRequest(text)||!!openSafety;
   if(/\b(no (?:me )?(?:envien|manden|quiero recibir) (?:mas )?(?:promociones|publicidad)|dejar de recibir (?:promociones|publicidad))\b/.test(t)) {
     await db.run('INSERT INTO communication_preferences(conversation_id,promotional_opt_in,evidence,updated_at) VALUES(?,0,?,?) ON CONFLICT(conversation_id) DO UPDATE SET promotional_opt_in=0,evidence=excluded.evidence,updated_at=excluded.updated_at',[conversationId,'Revocación expresa por WhatsApp',Date.now()]);
     if(!safety)return 'Quedó registrada tu preferencia de no recibir promociones. Esto no impide atender las gestiones que solicites.';
@@ -28,18 +28,17 @@ export async function sensesGuard(env:Env,conversationId:string,text:string):Pro
     await db.run('INSERT INTO communication_preferences(conversation_id,promotional_opt_in,evidence,updated_at) VALUES(?,1,?,?) ON CONFLICT(conversation_id) DO UPDATE SET promotional_opt_in=1,evidence=excluded.evidence,updated_at=excluded.updated_at',[conversationId,'SÍ AUTORIZO RECIBIR PROMOCIONES POR WHATSAPP · versión 1',Date.now()]);
     return 'Quedó registrada tu autorización para recibir promociones por WhatsApp. Puedes retirarla escribiendo «No quiero recibir publicidad».';
   }
-  if(!enabled) return null;
   const administrative=administrativeRequest(text);
   if(!safety&&!administrative)return null;
-  let notice=false;
+  let handoff:{ticketId?:string;outcomes?:{channel:string;status:string}[]}={};
   try {
     const result=await handoffHumanTool(env,()=>conversationId).execute!({reason:safety?'seguridad':'gestion_administrativa',summary:safety?'Solicitud prioritaria de seguridad. Revisar conversación con acceso restringido.':'Solicitud de gestión humana sobre contratación o modalidad.',category:safety?'safety':'billing'},{} as never);
-    notice=!!(result&&typeof result==='object'&&'accepted' in result&&result.accepted);
+    if(result&&typeof result==='object'&&'ticketId' in result)handoff=result;
   }catch { /* Never resume the sales model after a safety/administrative trigger. */ }
-  const delivery=notice?'Se envió un aviso al equipo, sin confirmación de lectura ni disponibilidad inmediata.':'No puedo confirmar un aviso externo ni disponibilidad humana inmediata.';
+  const delivery=handoff.ticketId?'Tu solicitud quedó registrada para revisión del equipo.'+ (handoff.outcomes?.some(job=>job.channel==='email'&&job.status==='sent')?' Se envió un aviso por correo al equipo.':''):'';
   if(safety){
     await db.run('INSERT INTO communication_preferences(conversation_id,promotional_opt_in,evidence,updated_at) VALUES(?,0,?,?) ON CONFLICT(conversation_id) DO UPDATE SET promotional_opt_in=0,evidence=excluded.evidence,updated_at=excluded.updated_at',[conversationId,'Suspensión preventiva de comunicaciones promocionales',Date.now()]);
     return `Lamento que estés pasando por esta situación. Si hay peligro inmediato, busca ayuda de emergencia ahora. Este canal comercial no sustituye un servicio de emergencias. ${settings.senses_safety_message?.trim()||''} ${delivery}`.trim();
   }
-  return `Esta gestión la revisa el equipo humano; no puedo confirmar cambios, cancelaciones, devoluciones ni fraccionamientos desde el bot. ${delivery}`;
+  return humanHandoffReply(handoff,text);
 }

@@ -59,7 +59,7 @@ export function advanceCollection(previous: ContactCollection, text: string, cha
   if (nameMatch) set("name", nameMatch[1]);
   if (previous.pending === "name" && /^no\b/.test(n) && !nameMatch) { delete state.fields.name; state.nameRejected = true; }
   if (previous.pending === "contact" && /^no[.!\s]*$/.test(n)) state.preferOther = true;
-  const services: [RegExp, string][] = [[/orientacion vocacional/, "Orientación vocacional"], [/evaluacion (psicologica )?preventiva/, "Evaluación psicológica preventiva"], [/acceso solidario|programa solidario/, "Acceso solidario"], [/atencion psicologica|consulta psicologica/, "Atención psicológica"]];
+  const services: [RegExp, string][] = [[/orientacion vocacional/, "Orientación vocacional"], [/evaluacion (psicologica )?preventiva/, "Evaluación psicológica preventiva"], [/atencion psicologica|consulta psicologica/, "Atención psicológica"]];
   if (!question || /\b(quiero|me interesa|busco)\b/.test(n)) {
     for (const [pattern, label] of services) if (pattern.test(n)) { set("service", label); break; }
   }

@@ -5,8 +5,7 @@ import { Db } from "../db/client";
 import { isPro } from "../config";
 import { loadNoticeConfig, noticeConfig, type NoticeConfig } from "../notifications/settings";
 import { dispatchNotice, conversationLink } from "../notifications/dispatch";
-import { ContactCollectionRepo } from "../contacts/repo";
-import { commercialHandoff } from "../notifications/commercial";
+import { TicketsRepo } from "../db/tickets";
 
 interface HandoffNotice { reason: string; summary: string; ticketId: string }
 export function handoffNotifyStatus(env: Env, config?: NoticeConfig): {ok:boolean;channels:string[]} {
@@ -27,27 +26,12 @@ export async function notifyOwner(env: Env, notice: HandoffNotice) {
 
 export function handoffHumanTool(env: Env, getConversationId: () => string | null) {
   return tool({
-    description:"Crea o reutiliza un ticket de atención humana. Los avisos dependen del alcance configurado; puede quedar solo en el panel. No pausa el bot ni confirma lectura o disponibilidad del asesor.",
+    description:"Registra únicamente una situación excepcional que requiere atención humana: reclamos, cancelaciones, reprogramaciones, incidencias de pago, seguridad o solicitudes explícitas de una persona. No crear tickets por consultas de catálogo, interés comercial, recibir un comprobante, verificar un pago o confirmar una cita: eso se gestiona en el pipeline. Reutiliza el único ticket abierto de la conversación. No confirma disponibilidad ni lectura del equipo.",
     inputSchema:z.object({reason:z.string(),summary:z.string().max(300),category:z.enum(["billing","product","complaint","other","safety"]).default("other")}),
     execute:async ({reason,summary,category}) => {
       const db = new Db(env.DB), convId = getConversationId();
-      if (convId && ["product","other"].includes(category)) {
-        const collection = await new ContactCollectionRepo(db).get(convId);
-        const existing = collection.leadId ? await db.first<{status:string}>("SELECT status FROM tickets WHERE id=?",[`commercial:${collection.leadId}`]) : null;
-        if (collection.leadId && collection.leadSaved && collection.consentVersion === 2 && collection.mode === "ready" && existing?.status !== "resolved") {
-          try { return {leadId:collection.leadId,...(await commercialHandoff(env,convId,collection.leadId))}; }
-          catch { /* A separate human ticket still remains available on failure. */ }
-        }
-      }
-      const open = convId ? await db.first<{id:string}>("SELECT id FROM tickets WHERE conversation_id=? AND status!='resolved' AND category=? ORDER BY created_at DESC LIMIT 1",[convId,category]) : null;
-      let ticketId = open?.id;
-      if (!ticketId) {
-        const previous = convId ? await db.first<{id:string}>("SELECT id FROM tickets WHERE conversation_id=? AND status='resolved' AND category!='commercial' ORDER BY resolved_at DESC LIMIT 1",[convId]) : null;
-        const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(`${convId || crypto.randomUUID()}:${category}:${previous?.id || "first"}`));
-        ticketId = "support:" + Array.from(new Uint8Array(bytes)).map(b=>b.toString(16).padStart(2,"0")).join("");
-        await db.run("INSERT OR IGNORE INTO tickets(id,conversation_id,category,summary,transcript,created_at) VALUES (?,?,?,?, '', ?)",[ticketId,convId,category,`[${reason}] ${summary}`,Date.now()]);
-      }
-      if (convId) await db.run("UPDATE conversations SET open_ticket_id=? WHERE id=?",[ticketId,convId]);
+      if(!convId)return {accepted:false,error:'conversation_required',message:'Se requiere la conversación actual para registrar la excepción.'};
+      const ticketId=await new TicketsRepo(db).create({conversationId:convId,category,summary:`[${reason}] ${summary}`,transcript:''});
       try {
         const result = await notifyOwner(env,{reason,summary,ticketId});
         return {ticketId,...result,message:result.accepted ? "Ticket creado; aviso aceptado por el proveedor. Sin confirmación de lectura." : "Ticket disponible en el panel; no se confirmó un aviso externo."};

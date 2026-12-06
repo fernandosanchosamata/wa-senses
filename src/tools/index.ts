@@ -32,7 +32,7 @@ export function buildTools(ctx: ToolContext) {
 
   // Pro tier additions
   if (isPro(ctx.env)) {
-    tools.catalogQuery = catalogQueryTool(ctx.env);
+    tools.catalogQuery = catalogQueryTool(ctx.env,ctx.getConversationId);
     Object.assign(tools, commerceTools(ctx.env, ctx.getConversationId,ctx.receiptContext));
   }
 

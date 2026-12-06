@@ -88,7 +88,7 @@ if (isMain) {
   if (!cfg.DASHBOARD_PASSWORD) errors.push("Falta el secret DASHBOARD_PASSWORD (créalo: pnpm exec wrangler secret put DASHBOARD_PASSWORD).");
   const providerKey = ({ google: "GOOGLE_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", xai: "XAI_API_KEY", openrouter: "OPENROUTER_API_KEY" } as Record<string, string>)[cfg.LLM_PROVIDER || "anthropic"];
   if (!providerKey || !cfg[providerKey]) {
-    warnings.push(`Falta la clave del proveedor seleccionado (${providerKey || cfg.LLM_PROVIDER}). Configúrala como secret remoto o desde el panel antes de activar canales.`);
+    warnings.push(`Falta la clave del proveedor seleccionado (${providerKey || cfg.LLM_PROVIDER}). Configúrala como secret remoto antes de activar canales.`);
   }
   if (!cfg.TELEGRAM_BOT_TOKEN && !cfg.MANYCHAT_API_KEY && !cfg.TWILIO_ACCOUNT_SID && !cfg.META_PAGE_ACCESS_TOKEN && !cfg.ZERNIO_API_KEY) {
     warnings.push("Aún no hay canales conectados — normal antes de la FASE 3 (se conectan con el panel abierto en /admin/conexiones).");

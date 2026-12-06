@@ -1,0 +1,1 @@
+No hay prompt manual activo. El prompt se construye con el codigo, la configuracion y los datos vigentes. Conservar este respaldo junto con la version correspondiente del proyecto.

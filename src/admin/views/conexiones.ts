@@ -144,7 +144,7 @@ function esc(s: string): string {
 }
 
 export function renderConexiones(env: Env): string {
-  const channels = channelStatuses(env);
+  const channels = channelStatuses(env).filter(ch=>ch.id==='zernio');
   const connected = channels.filter((ch) => ch.ok).length;
   const base = (env.DASHBOARD_BASE_URL ?? "").replace(/\/$/, "");
 
@@ -284,6 +284,6 @@ export function renderConexiones(env: Env): string {
 
 /** Resumen corto para el badge de salud del Resumen. */
 export function connectionsSummary(env: Env): { connected: number; total: number } {
-  const channels = channelStatuses(env);
+  const channels = channelStatuses(env).filter(ch=>ch.id==='zernio');
   return { connected: channels.filter((ch) => ch.ok).length, total: channels.length };
 }

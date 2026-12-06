@@ -45,9 +45,12 @@ BOT_LANGUAGE = "es"
 BOT_TIER = "pro"  # 'free' | 'pro'
 BUFFER_SECONDS = "15"
 DASHBOARD_BASE_URL = "https://wa-sensespsicologos.fernandosanchosamata.workers.dev"
-LLM_PROVIDER = "google"
-GOOGLE_MODEL_FAST = "gemini-flash-lite-latest"
-GOOGLE_MODEL_SMART = "gemini-3.8-flash"
+LLM_PROVIDER = "openrouter"
+OPENROUTER_MODEL_FAST = "openai/gpt-4.1-mini"
+OPENROUTER_MODEL_SMART = "openai/gpt-4.1-mini"
+LLM_FALLBACK_PROVIDER = "openrouter"
+LLM_FALLBACK_MODEL = "openai/gpt-5.4-mini"
+LLM_TIMEOUT_MS = "20000"
 # ZERNIO_ACCOUNT_ID = "<CUENTA-PROPIA-DE-SENSES>"
 
 
@@ -57,6 +60,7 @@ GOOGLE_MODEL_SMART = "gemini-3.8-flash"
 #   CF_AIG_TOKEN               secret — AI Gateway (cf-aig-authorization)
 #
 # Secrets (set with `wrangler secret put <NAME>` — never commit values):
+#   OPENROUTER_API_KEY        required cuando LLM_PROVIDER=openrouter
 #   GOOGLE_API_KEY            required cuando LLM_PROVIDER=google
 #   ANTHROPIC_API_KEY         alternativa cuando LLM_PROVIDER=anthropic
 #   DASHBOARD_PASSWORD         required (Pro) — HTTP Basic Auth for /admin (user: admin)
@@ -80,7 +84,7 @@ GOOGLE_MODEL_SMART = "gemini-3.8-flash"
 # AGREGA ticks aquí si los necesitas, pero NO quites "0 3 * * *": los trabajos
 # nocturnos (purga, insights, flywheel, reporte al dueño) solo corren en ese tick
 # — ver DAILY_CRON en src/crons/schedule.ts. Sin él dejan de correr en silencio.
-crons = ["0 3 * * *"]  # daily 3am UTC: purge old messages
+crons = ["0 3 * * *", "*/15 * * * *"]  # daily 3am UTC: purge old messages
 
 # DASHBOARD_PASSWORD  (secret) — HTTP Basic Auth password for the admin dashboard; username is always "admin".
 # Set it with: wrangler secret put DASHBOARD_PASSWORD

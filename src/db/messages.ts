@@ -1,4 +1,5 @@
 import { Db } from "./client";
+import { recordPipelineInterest } from '../commerce/pipeline';
 
 export type MessageRole = "user" | "assistant" | "tool" | "owner";
 
@@ -60,6 +61,7 @@ export class MessagesRepo {
         createdAt,
       ],
     );
+    if(role==='user')await recordPipelineInterest(this.db,conversationId,id,content,createdAt);
     return id;
   }
 

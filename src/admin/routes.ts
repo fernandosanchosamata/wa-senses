@@ -23,6 +23,7 @@ import { knowledgeForTurn } from "../llm/knowledge-context";
 import { loadIdentityEnv, planIdentitySave } from "../identity";
 import { checkOpenRouterModels } from "../llm/capabilities";
 import { formatLlmError } from "../llm/errorDetail";
+import {conversationWindow,appointmentDraft} from '../commerce/window';
 import { loadLlmOverrides } from "../settings-loader";
 import { probeMessagesEndpoint } from "../http/egress";
 import type { Env } from "../env";
@@ -46,7 +47,8 @@ import { renderMejoras } from "./views/mejoras";
 import { runFlywheel, getLessons, saveLessons } from "../flywheel/detect";
 import { applySuggestion, dismissSuggestion } from "../flywheel/apply";
 import { renderLeads, exportLeadsCsv } from "./views/leads";
-import { renderTickets } from "./views/tickets";
+import { renderTickets,renderTicketDialog,renderTicketContext } from "./views/tickets";
+import { analyzeConversations } from "../insights/analyzer";
 import { renderConfig } from "./views/config";
 import { renderConexiones } from "./views/conexiones";
 import { createHandoffTemplate, contentApprovalStatus } from "../handoff-template";
@@ -62,14 +64,13 @@ import { ContactCollectionRepo } from "../contacts/repo";
 import { loadNoticeConfig, planNoticeSave } from "../notifications/settings";
 import { renderNotifications, type NoticeRow } from "./views/notifications";
 import { retryNotice } from "../notifications/retry";
-import { dispatchNotice } from "../notifications/dispatch";
-import { SettingsRepo, SETTING_KEYS, LLM_API_KEY_SETTINGS, type SettingKey } from "../db/settings";
-import { planLlmPanelSave } from "../llm/panel-settings";
+import { SettingsRepo, SETTING_KEYS, type SettingKey } from "../db/settings";
 import { CONTROLS, levelToValue } from "./control-levels";
 import { systemPromptFromEnv } from "../system-prompt";
 import { renderBusinessContext } from "../businessContext";
 import { DEFAULT_LOGO_DATA_URL } from "./brand";
 import { commerceAdmin } from "./commerce-routes";
+import { pipelineAdmin } from './pipeline-routes';
 
 export const adminApp = new Hono<{ Bindings: Env }>();
 
@@ -135,6 +136,7 @@ adminApp.get('/bot-status', async c => {
 
 adminApp.get("/overview", async (c) => c.html(await renderOverview(c.env)));
 adminApp.route('/commercial', commerceAdmin);
+adminApp.route('/pipeline', pipelineAdmin);
 
 // --- Conocimiento (KB editable, F4) -------------------------------------------
 
@@ -149,7 +151,7 @@ adminApp.get("/kb", async (c) =>
   ),
 );
 
-adminApp.get("/kb/new", (c) => c.html(renderKbEditor(null, c.env)));
+adminApp.get("/kb/new", (c) => c.html(renderKbEditor(null, c.env, c.req.header('HX-Request') === 'true')));
 
 adminApp.post("/kb/context", async (c) => {
   const origin = c.req.header("Origin");
@@ -233,31 +235,52 @@ adminApp.post("/kb/test", async (c) => {
 
 adminApp.get("/kb/:id/edit", async (c) => {
   const doc = await new KbDocsRepo(new Db(c.env.DB)).getById(c.req.param("id"));
-  if (!doc) return c.redirect("/admin/kb");
-  return c.html(renderKbEditor(doc, c.env));
+  if (!doc) return c.req.header('HX-Request') === 'true' ? c.text('El documento ya no existe. Actualiza la lista.',404) : c.redirect("/admin/kb");
+  return c.html(renderKbEditor(doc, c.env, c.req.header('HX-Request') === 'true'));
 });
 
 // Save = persist in D1 + index into Vectorize immediately (stale vectors for
 // the doc are blanket-deleted first), so searchKb uses it on the next message.
 adminApp.post("/kb/save", async (c) => {
+  const origin = c.req.header('Origin');
+  if (origin && origin !== new URL(c.req.url).origin) return c.text('Origen no permitido',403);
   const form = await c.req.formData();
   const title = String(form.get("title") ?? "").trim().slice(0, 200);
   const content = String(form.get("content") ?? "").trim();
   if (content.length > MAX_DOC_CHARS) return c.text(`El documento supera el máximo de ${MAX_DOC_CHARS} caracteres. Divide el contenido en varios documentos.`, 400);
-  if (!title || !content) return c.redirect("/admin/kb");
+  if (!title || !content) return c.text('Completa el título y el contenido del documento.',400);
 
   const id = String(form.get("id") ?? "").trim() || crypto.randomUUID();
   const repo = new KbDocsRepo(new Db(c.env.DB));
   await repo.upsert({ id, title, content });
   const doc = (await repo.getById(id))!;
-  await indexDoc(c.env, doc);
+  try {
+    await indexDoc(c.env, doc);
+  } catch {
+    const message='El documento se guardó, pero no se pudo actualizar el índice del asistente. Pulsa Guardar e indexar para volver a intentarlo.';
+    if (c.req.header('HX-Request') === 'true') {
+      c.header('HX-Trigger-After-Swap','kb-updated');
+      return c.html(renderKbEditor(doc,c.env,true,false,message));
+    }
+    return c.text(message,503);
+  }
+  if (c.req.header('HX-Request') === 'true') {
+    c.header('HX-Trigger-After-Swap','kb-updated');
+    return c.html(renderKbEditor(doc,c.env,true,true));
+  }
   return c.redirect("/admin/kb?saved=1");
 });
 
 adminApp.post("/kb/:id/delete", async (c) => {
+  const origin = c.req.header('Origin');
+  if (origin && origin !== new URL(c.req.url).origin) return c.text('Origen no permitido',403);
   const id = c.req.param("id");
   await new KbDocsRepo(new Db(c.env.DB)).delete(id);
   await removeDocVectors(c.env, id);
+  if (c.req.header('HX-Request') === 'true') {
+    c.header('HX-Trigger-After-Swap','kb-updated');
+    return c.html('');
+  }
   return c.redirect("/admin/kb?deleted=1");
 });
 
@@ -342,6 +365,7 @@ adminApp.get("/conversations", async (c) =>
       search: c.req.query("q"),
       filter: c.req.query("f"),
       selectedId: c.req.query("c"),
+      draftPaymentId:c.req.query('draft'),
     }),
   ),
 );
@@ -415,9 +439,7 @@ adminApp.post("/agente/node/:id/save", async (c) => {
     } else if (form.get("bot_paused") !== null) {
       await repo.set(SETTING_KEYS.botPaused, String(form.get("bot_paused")) === "1" ? "1" : "0");
     } else if (form.get("custom_instructions") !== null) {
-      // El campo ADITIVO: se suma al prompt generado sin congelarlo. Guardar
-      // vacío = quitar las instrucciones (por eso no se filtra el "").
-      await repo.set(SETTING_KEYS.customInstructions, String(form.get("custom_instructions")).trim());
+      return c.text('Edita estas indicaciones en Configuración → Preferencias de atención.',409);
     } else if (form.get("system_prompt_override") !== null) {
       await repo.set(SETTING_KEYS.systemPromptOverride, String(form.get("system_prompt_override")).trim());
     }
@@ -450,14 +472,14 @@ adminApp.get("/conexiones", (c) => c.html(renderConexiones(c.env)));
 
 adminApp.get("/notifications",async c=>{
   const rows = await new Db(c.env.DB).all<NoticeRow>("SELECT j.event_id,e.kind,j.channel,j.status,j.error,j.updated_at,e.conversation_id FROM notification_jobs j JOIN notification_events e ON e.id=j.event_id ORDER BY j.updated_at DESC LIMIT 50");
-  return c.html(renderNotifications(c.env,await loadNoticeConfig(c.env),rows,c.req.query("message") || ""));
+  return c.html(renderNotifications(c.env,await loadNoticeConfig(c.env),rows,c.req.query("message") || "",c.req.header('HX-Request')==='true'));
 });
 adminApp.post("/notifications/settings",async c=>{
   const origin=c.req.header("Origin"); if(origin && origin!==new URL(c.req.url).origin) return c.text("Origen no permitido",403);
   let values:Record<string,string>;
   try{ values=planNoticeSave(await c.req.formData()); }catch(error){return c.text((error as Error).message,400);}
   try{await new SettingsRepo(new Db(c.env.DB)).setMany(values);}catch{return c.text("No se pudo guardar. La configuración anterior se conserva.",500);}
-  return c.redirect("/admin/notifications?message="+encodeURIComponent("Configuración guardada. Los secretos se configuran mediante Wrangler; no se enviaron mensajes al guardar."));
+  return c.redirect("/admin/notifications?message="+encodeURIComponent("Configuración guardada. No se enviaron mensajes al guardar."));
 });
 adminApp.post("/notifications/retry/:id",async c=>{
   const origin=c.req.header("Origin"); if(origin && origin!==new URL(c.req.url).origin) return c.text("Origen no permitido",403);
@@ -466,56 +488,11 @@ adminApp.post("/notifications/retry/:id",async c=>{
     return c.redirect("/admin/notifications?message="+encodeURIComponent(result.accepted ? "Resultado actualizado: al menos un canal tiene un aviso aceptado. Revisa cada canal; no confirma entrega ni lectura.":"No se confirmó el envío. Revisa los estados y la configuración."));
   }catch(error){return c.text((error as Error).message,400);}
 });
-adminApp.post("/notifications/test",async c=>{
-  const origin=c.req.header("Origin"); if(origin && origin!==new URL(c.req.url).origin) return c.text("Origen no permitido",403);
-  const now=Date.now();
-  const result=await dispatchNotice(c.env,{id:`test:${Math.floor(now/60_000)}`,kind:"test",conversation_id:null,ticket_id:null,lead_id:null,pause_applied_at:null,created_at:now},`Prueba de avisos de ${c.env.BUSINESS_NAME}. No corresponde a un cliente ni crea un lead.`,"Prueba de avisos del bot");
-  return c.redirect("/admin/notifications?message="+encodeURIComponent(result.accepted ? "Prueba aceptada por el proveedor; revisa tu bandeja o Telegram.":"No se confirmó el envío de la prueba. Revisa los estados."));
-});
-
 adminApp.get("/config", async (c) => {
   c.header("Cache-Control", "no-store");
   const settings = await new SettingsRepo(new Db(c.env.DB)).all();
   const saved = c.req.query("saved") === "1";
   return c.html(renderConfig(c.env, settings, saved, c.req.query("llmtest")));
-});
-
-// Prueba de la config BYO-LLM guardada: un generateText mínimo con el modelo
-// resuelto (settings > env). Redirige de vuelta con el resultado en la query.
-adminApp.get("/config/llm-test", async (c) => {
-  let credentialValues: string[] = [];
-  try {
-    const ov = await loadLlmOverrides(c.env);
-    credentialValues = llmCredentialValues(c.env, ov);
-    const primary = createModel(c.env, "fast", ov);
-    const selected = c.req.query("target") === "fallback" ? fallbackModel(c.env, "fast", primary.provider, ov) : primary;
-    if (!selected) throw new Error("No hay respaldo configurado");
-    const { model, modelId, provider } = selected;
-    if (provider === "openrouter") await checkOpenRouterModels([modelId]);
-    const r = await runLlmTurn({
-      model,
-      system: "Responde brevemente a la pregunta del usuario.",
-      maxOutputTokens: 256,
-      messages: [{ role: "user", content: "Cuanto es 1 + 1? Responde solo con el resultado." }],
-      tools: {},
-      stopWhen: ({ steps }) => steps.length >= 1,
-      timeoutMs: ov.timeoutMs,
-      secretValues: credentialValues,
-    });
-    if (!r.text.trim()) throw new Error("El modelo no devolvio una respuesta");
-    const okText = r.text.trim().slice(0, 500);
-    if (c.req.header("Accept")?.includes("application/json")) {
-      c.header("Cache-Control", "no-store");
-      return c.json({ ok: true, provider, model: modelId, response: okText });
-    }
-    return c.redirect(
-      `/admin/config?llmtest=${encodeURIComponent(`ok:${provider}/${modelId} → "${okText}"`)}`,
-    );
-  } catch (err) {
-    const msg = formatLlmError(err, credentialValues);
-    if (c.req.header("Accept")?.includes("application/json")) return c.json({ ok: false, error: msg.slice(0, 280) }, 400);
-    return c.redirect(`/admin/config?llmtest=${encodeURIComponent(`err:${msg.slice(0, 280)}`)}`);
-  }
 });
 
 // Save the control panel. Card selections are mapped from the picked option
@@ -538,30 +515,47 @@ adminApp.post("/config", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.text("Origen no permitido", 403);
   const form = await c.req.formData();
+  const section=String(form.get('config_section')??'');
+  if(section){
+    const fields:Record<string,string[]>={
+      identity:[SETTING_KEYS.businessName,SETTING_KEYS.botName,SETTING_KEYS.businessTimeZone],
+      payments:['commercial_payment_instructions','commercial_payment_recipient'],
+      safety:['senses_safety_message'],
+      behavior:[SETTING_KEYS.tone,SETTING_KEYS.bufferSeconds,SETTING_KEYS.maxChunks,SETTING_KEYS.botPaused],
+      general:[SETTING_KEYS.escalationKeywords],
+      preferences:[SETTING_KEYS.customInstructions],
+    };
+    if(!fields[section]||Array.from(form.keys()).some(key=>key!=='config_section'&&!fields[section].includes(key)))return c.text('Los campos no corresponden a esta sección.',400);
+    const required=section==='behavior'?[]:fields[section];
+    if(required.some(key=>!form.has(key)))return c.text('Completa los campos de esta sección.',400);
+  }
   const repo = new SettingsRepo(new Db(c.env.DB));
   c.header("Cache-Control", "no-store");
   let identityUpdates: Record<string,string>;
   try { identityUpdates = planIdentitySave(form); } catch (error) { return c.text((error as Error).message, 400); }
-  let llmUpdates: Record<string, string> = {};
-  const credentialFields = Object.values(LLM_API_KEY_SETTINGS);
-  if (form.has(SETTING_KEYS.llmProvider) || credentialFields.some(key => form.has(key) || form.has(key + "_clear"))) {
-    const current = await repo.all();
-    try {
-      llmUpdates = await planLlmPanelSave(form, current, c.env);
-    } catch (error) {
-      const secrets = [...credentialFields.map(key => String(form.get(key) || "")), ...credentialFields.map(key => current[key]), current[SETTING_KEYS.llmApiKey]];
-      return c.req.header("Accept")?.includes("application/json")
-        ? c.json({ ok: false, error: formatLlmError(error, secrets) }, 400)
-        : c.text(formatLlmError(error, secrets), 400);
-    }
+  if (Array.from(form.keys()).some(key => key.startsWith("llm_") || key === SETTING_KEYS.modelOverride)) {
+    return c.text("La IA se configura durante la instalacion, fuera del panel.", 400);
   }
 
-  // Card-based controls: tone, buffer_seconds, max_chunks, model_override, bot_paused.
+  const updates:Record<string,string>={...identityUpdates};
+  if(form.has(SETTING_KEYS.customInstructions)){
+    const instructions=String(form.get(SETTING_KEYS.customInstructions)??'').trim();
+    if(instructions.length>12000)return c.text('Las indicaciones admiten un máximo de 12000 caracteres.',400);
+    updates[SETTING_KEYS.customInstructions]=instructions;
+  }
+  for(const key of ['commercial_payment_instructions','commercial_payment_recipient','senses_safety_message']){
+    if(!form.has(key))continue;
+    const value=String(form.get(key)??'').trim();
+    if(value.length>12000)return c.text('Los datos de pago y seguridad admiten un máximo de 12000 caracteres por campo.',400);
+    updates[key]=value;
+  }
+
+  // Validate all submitted values before saving the page atomically.
   for (const key of Object.keys(CONTROLS)) {
     const picked = form.get(key);
     if (picked === null) continue; // control not submitted — leave as-is
     const value = levelToValue(key, String(picked));
-    if (value !== null) await repo.set(key, value);
+    if (value !== null) updates[key]=value;
   }
 
   // Free-text controls (stored verbatim, trimmed).
@@ -573,15 +567,16 @@ adminApp.post("/config", async (c) => {
   for (const key of textKeys) {
     const raw = form.get(key);
     if (raw === null) continue;
-    await repo.set(key, String(raw).trim());
+    updates[key]=String(raw).trim();
   }
 
   try {
-    await repo.setMany({ ...llmUpdates, ...identityUpdates });
+    await repo.setMany(updates);
   } catch {
-    return c.text("No se pudo guardar la configuración de IA. Intenta de nuevo; las claves anteriores se conservan.", 500);
+    return c.text("No se pudo guardar la configuracion. Intenta de nuevo.", 500);
   }
 
+  if(section&&c.req.header('HX-Request')==='true')return c.html('<span style="color:#166534">✓ Guardado correctamente.</span>');
   if (c.req.header("Accept")?.includes("application/json")) return c.json({ ok: true });
   return c.redirect("/admin/config?saved=1");
 });
@@ -615,10 +610,32 @@ adminApp.post("/leads/:id/status", async (c) => {
 });
 
 // Resolve a support ticket.
+adminApp.get('/tickets/:id/dialog',async c=>{
+  const ticket=await new TicketsRepo(new Db(c.env.DB)).getById(c.req.param('id'));
+  if(!ticket||ticket.status==='resolved')return c.text('Ticket no disponible',404);
+  return c.html(await renderTicketDialog(c.env,ticket));
+});
+adminApp.post('/tickets/:id/summary',async c=>{
+  const origin=c.req.header('Origin');if(origin&&origin!==new URL(c.req.url).origin)return c.text('Origen no permitido',403);
+  const db=new Db(c.env.DB),ticket=await new TicketsRepo(db).getById(c.req.param('id'));
+  if(!ticket||ticket.status==='resolved'||!ticket.conversation_id)return c.text('Ticket no disponible',404);
+  // The conversation is derived exclusively from the authenticated ticket, never from browser input.
+  try{
+    const result=await analyzeConversations(c.env,{conversationId:ticket.conversation_id,limit:1});
+    return c.html(await renderTicketContext(c.env,ticket,result.errors?'No se pudo generar el análisis. Puedes volver a intentarlo.':result.analyzed?'Resumen generado.':'Si aún no aparece un resumen, otra solicitud puede estar generándolo o faltan mensajes para analizar.'));
+  }catch{
+    return c.html(await renderTicketContext(c.env,ticket,'No se pudo generar el análisis. Puedes volver a intentarlo.'));
+  }
+});
 adminApp.post("/tickets/:id/resolve", async (c) => {
+  const origin=c.req.header('Origin');if(origin&&origin!==new URL(c.req.url).origin)return c.text('Origen no permitido',403);
   const form = await c.req.formData();
   const resolvedBy = String(form.get("resolved_by") ?? c.env.OWNER_EMAIL ?? "admin").trim() || "admin";
   const tickets = new TicketsRepo(new Db(c.env.DB));
+  const ticket=await tickets.getById(c.req.param('id'));
+  if(!ticket)return c.text('Ticket no encontrado',404);
+  if(form.get('contacted')!=='yes')return c.text('Confirma que contactaste al cliente y atendiste la situación.',400);
+  if(!String(form.get('resolved_by')??'').trim()||resolvedBy.length>100)return c.text('Indica el responsable (máximo 100 caracteres).',400);
   await tickets.resolve(c.req.param("id"), resolvedBy);
   return c.redirect("/admin/tickets");
 });
@@ -644,6 +661,12 @@ adminApp.post("/conversations/:id/reply", async (c) => {
   const conv = await convs.getById(id);
   if (!conv) return c.html(`<span class="text-red-600">✗ Conversación no encontrada.</span>`);
 
+  if(conv.channel==='zernio'&&!(await conversationWindow(db,id)).open)return c.html('<span class="text-red-600">La ventana de 24 horas de WhatsApp está cerrada. El mensaje no se envió. Se requiere una plantilla aprobada para enviarlo desde el CRM.</span>');
+  const draftPaymentId=String(form?.get('draft_payment_id')??'');
+  const draft=appointmentDraft(conv.metadata);
+  if(draftPaymentId&&draft?.paymentId!==draftPaymentId)return c.html('<span class="text-red-600">El borrador cambió. Abre el mensaje preparado desde el pipeline.</span>');
+  if(draftPaymentId&&draft?.paymentId===draftPaymentId&&draft.sentAt)return c.html('<span class="text-stone-400">Esta confirmación ya fue enviada. Actualiza la conversación.</span>');
+
   try {
     const adapter = pickAdapter(conv.channel as ChannelId);
     await adapter.sendReply(
@@ -662,7 +685,8 @@ adminApp.post("/conversations/:id/reply", async (c) => {
   }
 
   const msgs = new MessagesRepo(db);
-  await msgs.append(id, "owner", text);
+  await msgs.append(id, "owner", text,{toolCalls:draftPaymentId?[{toolName:'appointmentConfirmation',paymentId:draftPaymentId}]:undefined});
+  if(draftPaymentId&&draft?.paymentId===draftPaymentId)await db.run("UPDATE conversations SET metadata=json_set(metadata,'$.appointmentConfirmationDraft.sentAt',?) WHERE id=? AND json_extract(metadata,'$.appointmentConfirmationDraft.paymentId')=?",[Date.now(),id,draftPaymentId]);
   await convs.touchLastMessage(id);
   await convs.setPausedUntil(id, Date.now() + TAKEOVER_MS);
 

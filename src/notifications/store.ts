@@ -1,5 +1,5 @@
 import { Db } from "../db/client";
-export interface NoticeEvent { id: string; kind: "commercial" | "support" | "health" | "test"; conversation_id: string | null; ticket_id: string | null; lead_id: string | null; pause_applied_at: number | null; created_at: number }
+export interface NoticeEvent { id: string; kind: "commercial" | "support" | "health" | "test" | "window"; conversation_id: string | null; ticket_id: string | null; lead_id: string | null; pause_applied_at: number | null; created_at: number }
 export interface NoticeJob { id: string; event_id: string; channel: "email" | "telegram" | "whatsapp" | "unconfigured"; payload: string; status: "pending" | "sending" | "sent" | "failed" | "unknown" | "not_configured" | "skipped"; attempts: number; provider_id: string | null; error: string | null; updated_at: number }
 export class NoticeStore {
   constructor(public readonly db: Db) {}

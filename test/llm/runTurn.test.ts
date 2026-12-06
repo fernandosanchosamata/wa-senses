@@ -134,4 +134,40 @@ describe("runLlmTurn", () => {
     expect(result.toolCallsMade[0].toolName).toBe("handoffHuman");
     expect(generateTextMock).not.toHaveBeenCalled();
   });
+
+  it('recovers an empty catalog turn without exposing write tools to the retry', async () => {
+    const execute = vi.fn(async () => ({ matches: [{ name: 'Evaluación', priceMinor: 45000 }] }));
+    streamTextMock.mockImplementation(options => ({ ...streamOk(''),
+      textStream: (async function* () { await options.tools.catalogQuery.execute({query:'evaluación'}); yield ''; })(),
+      steps: Promise.resolve([{toolCalls:[{toolName:'catalogQuery',input:{query:'evaluación'}}]}]),
+    }));
+    generateTextMock.mockImplementation(async options => {
+      expect(options.tools.acceptQuote).toBeUndefined();
+      const result = await options.tools.catalogQuery.execute({query:'evaluación'});
+      return {text:result.matches[0].name,usage:{inputTokens:5},steps:[{toolCalls:[{toolName:'catalogQuery',input:{query:'evaluación'}}]}]};
+    });
+    const result = await runLlmTurn({...ARGS,tools:{catalogQuery:{execute},acceptQuote:{execute:vi.fn()}}});
+    expect(result.text).toBe('Evaluación');
+    expect(result.toolCallCount).toBe(2);
+    expect(result.inputTokens).toBe(15);
+    expect(generateTextMock).toHaveBeenCalledOnce();
+  });
+
+  it('does not claim a saved request when read recovery also returns no text', async () => {
+    streamTextMock.mockImplementation(() => ({...streamOk(''),steps:Promise.resolve([{toolCalls:[{toolName:'catalogQuery',input:{query:'evaluación'}}]}])}));
+    generateTextMock.mockResolvedValue({text:'',usage:{},steps:[{toolCalls:[{toolName:'catalogQuery',input:{}}]}]});
+    const result=await runLlmTurn(ARGS);
+    expect(result.text).toContain('no registra una solicitud ni un pago');
+    expect(result.text).not.toContain('asesor');
+  });
+
+  it('recovers a stream error after a read-only tool executed', async () => {
+    streamTextMock.mockImplementation(options => ({...streamOk(''),textStream:(async function*(){
+      await options.tools.catalogQuery.execute({query:'evaluación'});
+      throw new Error('No output generated');
+      yield '';
+    })()}));
+    generateTextMock.mockResolvedValue({text:'Opciones disponibles',usage:{},steps:[]});
+    expect((await runLlmTurn({...ARGS,tools:{catalogQuery:{execute:vi.fn(async()=>({matches:[]}))}}})).text).toBe('Opciones disponibles');
+  });
 });

@@ -1,4 +1,5 @@
 import { Db } from "./client";
+import { adviceFromMetadata,adviceSummary } from "../commerce/advice";
 
 export interface Lead {
   id: string;
@@ -86,16 +87,29 @@ export class LeadsRepo {
   }
 
   async list(limit: number, status?: string): Promise<Lead[]> {
-    if (status) {
-      return this.db.all<Lead>(
-        "SELECT * FROM leads WHERE status = ? ORDER BY created_at DESC LIMIT ?",
-        [status, limit],
-      );
-    }
-    return this.db.all<Lead>(
-      "SELECT * FROM leads ORDER BY created_at DESC LIMIT ?",
-      [limit],
-    );
+    const rows=await this.db.all<Lead & {commercial_summary:string|null;conversation_metadata:string|null;analysis_summary:string|null;analyzed_at:number|null;last_message_at:number|null}>(`
+      SELECT l.*,c.metadata AS conversation_metadata,i.summary AS analysis_summary,i.analyzed_at,c.last_message_at,CASE WHEN q.id IS NULL THEN NULL
+       WHEN p.status='verified' AND co.status='appointment_confirmed' THEN 'Cita confirmada · adelanto verificado'
+       WHEN p.status='verified' THEN 'Adelanto verificado · pendiente de confirmar cita'
+       WHEN EXISTS(SELECT 1 FROM payment_receipts r WHERE r.payment_id=p.id) THEN 'Comprobante recibido · pago pendiente de verificación'
+       ELSE 'Propuesta aceptada · pendiente de recibir comprobante' END AS commercial_summary
+      FROM leads l LEFT JOIN conversations c ON c.id=l.conversation_id LEFT JOIN commercial_quotes q ON l.id='quote:'||q.id
+      LEFT JOIN commercial_payments p ON p.quote_id=q.id
+      LEFT JOIN commercial_coordination co ON co.payment_id=p.id
+      LEFT JOIN conversation_insights i ON i.conversation_id=l.conversation_id
+      ${status?'WHERE l.status=?':''} ORDER BY l.created_at DESC LIMIT ?`,status?[status,limit]:[limit]);
+    return rows.map(({commercial_summary,conversation_metadata,analysis_summary,analyzed_at,last_message_at,...lead})=>({...lead,
+      contact:lead.contact&&((lead.contact===lead.channel_user_id&&!/^\+?\d{9,15}$/.test(lead.contact))||lead.contact.includes('::')||/^[a-f\d]{20,}$/i.test(lead.contact))?null:lead.contact,
+      // Reuse the saved analysis; live financial records always remain authoritative.
+      // Keep its date and freshness explicit so a historical payment claim cannot replace today's status.
+      intent:[
+        commercial_summary?`Estado comercial actual: ${commercial_summary}`:lead.intent,
+        lead.conversation_id?adviceSummary(adviceFromMetadata(conversation_metadata)):null,
+        analysis_summary?.trim()&&analyzed_at
+          ?`Análisis de conversación (${new Date(analyzed_at).toISOString().slice(0,16).replace('T',' ')} UTC${last_message_at&&last_message_at>analyzed_at?'; hay mensajes posteriores pendientes de analizar':''}): ${analysis_summary.trim()}`
+          :null,
+      ].filter(Boolean).join("\n\n"),
+    }));
   }
 
   async setStatus(id: string, status: Lead["status"]): Promise<void> {

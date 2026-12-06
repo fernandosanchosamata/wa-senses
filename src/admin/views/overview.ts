@@ -1,15 +1,9 @@
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { layout } from "./layout";
-import { costOfUsage, type ModelId } from "../../pricing";
-import { resolveAgentConfig, type AgentConfig } from "../../settings-loader";
-import { buildTools } from "../../tools";
-import { resolveProvider, modelIdFor } from "../../llm/provider";
 import { handoffNotifyStatus } from "../../tools/handoffHuman";
 import { loadNoticeConfig } from "../../notifications/settings";
 import { connectionsSummary } from "./conexiones";
-import { KbDocsRepo, FIXTURE_CHUNKS } from "../../kb/docs";
-import { InsightsRepo } from "../../db/insights";
 import { SuggestionsRepo } from "../../db/suggestions";
 import { channelLabel } from "../../channels/labels";
 import { getNiche } from "../../niches";
@@ -39,12 +33,6 @@ function initialsOf(label: string): string {
   return parts.slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";
 }
 
-/** "auto" or the concrete model id the agent is pinned to. */
-function agentModelLabel(env: Env, cfg: AgentConfig): string {
-  if (cfg.modelOverride === "auto") return "auto";
-  const provider = resolveProvider(env);
-  return modelIdFor(env, provider, cfg.modelOverride === "haiku" ? "fast" : "smart");
-}
 
 // Single-letter Spanish day-of-week labels, indexed like Date#getUTCDay() (0 = Dom).
 const DOW_LETTER = ["D", "L", "M", "M", "J", "V", "S"];
@@ -55,7 +43,6 @@ export async function renderOverview(env: Env): Promise<string> {
   const niche = getNiche(env);
   const oneDay = Date.now() - 86_400_000;
   const sevenDays = Date.now() - 7 * 86_400_000;
-  const thirtyDays = Date.now() - 30 * 86_400_000;
 
   const todayMsgs = (await db.first<{ n: number }>(
     "SELECT COUNT(*) as n FROM messages WHERE created_at > ?", [oneDay],
@@ -67,27 +54,6 @@ export async function renderOverview(env: Env): Promise<string> {
     "SELECT COUNT(*) as n FROM leads WHERE created_at > ?", [oneDay],
   ))?.n ?? 0;
 
-  const monthMsgs = (await db.first<{ n: number }>(
-    "SELECT COUNT(*) as n FROM messages WHERE created_at > ?", [thirtyDays],
-  ))?.n ?? 0;
-
-  const tokenUsage = await db.all<{ model_used: string; input: number; output: number; cached: number }>(
-    `SELECT model_used,
-            SUM(COALESCE(input_tokens, 0)) as input,
-            SUM(COALESCE(output_tokens, 0)) as output,
-            SUM(COALESCE(cached_input_tokens, 0)) as cached
-     FROM messages WHERE created_at > ? GROUP BY model_used`,
-    [thirtyDays],
-  );
-  let totalCost = 0;
-  for (const row of tokenUsage) {
-    if (!row.model_used) continue;
-    totalCost += costOfUsage(row.model_used as ModelId, {
-      input: row.input,
-      output: row.output,
-      cached: row.cached,
-    });
-  }
 
   const openTickets = (await db.first<{ n: number }>(
     "SELECT COUNT(*) as n FROM tickets WHERE status != 'resolved'",
@@ -106,15 +72,6 @@ export async function renderOverview(env: Env): Promise<string> {
     return { dow: d.getUTCDay(), msgs: activityByDay.get(key) ?? 0, isToday: i === 6 };
   });
   const activityMax = Math.max(...activityDays.map((d) => d.msgs), 1);
-
-  // --- Estado del agente ----------------------------------------------------------
-  const toolNames = Object.keys(buildTools({ env, getConversationId: () => null }));
-  const agentCfg = await resolveAgentConfig(env, toolNames);
-  const kbDocs = await new KbDocsRepo(db).list();
-  const totalKbDocs = kbDocs.length + FIXTURE_CHUNKS.length;
-  const insight7d = await new InsightsRepo(db).stats(sevenDays);
-  const resolvedPct7d =
-    insight7d.analyzed > 0 ? Math.round((insight7d.resolvedNoHuman / insight7d.analyzed) * 100) : null;
 
   // --- Conversaciones recientes -----------------------------------------------------
   const recentConvs = await db.all<{
@@ -160,38 +117,7 @@ export async function renderOverview(env: Env): Promise<string> {
       </div>
     </div>`;
 
-  const agentStatus = `
-    <div class="card bg-panel border border-line p-[18px] flex flex-col" style="animation-delay:.26s">
-      <div class="font-display font-semibold text-[15px] text-cream flex items-center gap-2 mb-3.5">
-        <i data-lucide="activity" width="16" height="16" class="text-accent"></i>
-        Estado del agente
-      </div>
-      <div class="flex flex-col gap-[11px] text-[12.5px]">
-        <div class="flex items-center justify-between">
-          <span class="text-muted">Modelo activo</span>
-          <span class="font-semibold font-mono text-[11.5px]">${esc(agentModelLabel(env, agentCfg))}</span>
-        </div>
-        <div style="height:1px;background:var(--line)"></div>
-        <div class="flex items-center justify-between">
-          <span class="text-muted">Tools activas</span>
-          <span class="font-semibold">${agentCfg.enabledToolNames.length} <span class="text-dim font-normal">de ${toolNames.length}</span></span>
-        </div>
-        <div style="height:1px;background:var(--line)"></div>
-        <div class="flex items-center justify-between">
-          <span class="text-muted">Docs de conocimiento</span>
-          <span class="font-semibold">${totalKbDocs} <span class="text-dim font-normal">(${FIXTURE_CHUNKS.length} precargados)</span></span>
-        </div>
-        <div style="height:1px;background:var(--line)"></div>
-        <div class="flex items-center justify-between">
-          <span class="text-muted">Resueltas sin humano</span>
-          <span class="font-semibold ${resolvedPct7d === null ? "text-dim" : "text-ok"}">${resolvedPct7d === null ? "—" : `${resolvedPct7d}%`}</span>
-        </div>
-      </div>
-      <a href="/admin/agente" class="bigbtn font-display font-bold text-[12.5px] cursor-pointer flex items-center justify-center gap-2"
-         style="background:var(--accent);color:#ffffff;border:1px solid var(--accent);border-radius:8px;box-shadow:0 1px 2px rgba(0,0,0,0.04);padding:13px;margin-top:18px">
-        <i data-lucide="settings-2" width="16" height="16"></i> Ajustar mi agente
-      </a>
-    </div>`;
+
 
   // --- Markup: conversaciones recientes + mejoras sugeridas --------------------------
   const convRows =
@@ -256,7 +182,7 @@ export async function renderOverview(env: Env): Promise<string> {
 
   const body = `
     <div class="flex flex-col gap-[22px]">
-      <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[14px]">
+      <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-[14px]">
         <div class="card bg-panel border border-line p-4 relative overflow-hidden" style="animation-delay:.02s">
           <div class="absolute top-3 right-3 text-[9.5px] tracking-[.2em] text-dim uppercase">01</div>
           <div class="flex items-center gap-2 text-muted">
@@ -287,15 +213,6 @@ export async function renderOverview(env: Env): Promise<string> {
           <div class="text-[11px] text-dim mt-2">nuevos hoy</div>
         </div>
 
-        <div class="card bg-panel border border-line p-4 relative overflow-hidden" style="animation-delay:.14s">
-          <div class="absolute top-3 right-3 text-[9.5px] tracking-[.2em] text-dim uppercase">04</div>
-          <div class="flex items-center gap-2 text-muted">
-            <i data-lucide="coins" width="15" height="15"></i>
-            <span class="text-[11px] tracking-[.05em]">COSTO DEL MES</span>
-          </div>
-          <div class="glow font-display font-bold text-[38px] leading-none mt-3">$${totalCost.toFixed(2)}</div>
-          <div class="text-[11px] text-dim mt-2">${monthMsgs} mensajes · Claude · 30 días</div>
-        </div>
       </section>
 
       <section class="card bg-panel border border-line p-[18px]" style="animation-delay:.18s">
@@ -330,9 +247,9 @@ export async function renderOverview(env: Env): Promise<string> {
         </div>
       </section>
 
-      <section class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-[14px]">
+      <section class="grid grid-cols-1 gap-[14px]">
         ${activityChart}
-        ${agentStatus}
+
       </section>
 
       <section class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-[14px]">

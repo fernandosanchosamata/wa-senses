@@ -19,6 +19,7 @@ import { channelLabel } from "../../channels/labels";
 import { layout } from "./layout";
 import { fmtDateTime } from "../format";
 import { businessTimeZone } from "../../time/resolveDate";
+import {conversationWindow,windowLabel,appointmentDraft} from '../../commerce/window';
 
 const SENTIMENT_BADGE: Record<string, { txt: string }> = {
   positive: { txt: "🙂 Contento" },
@@ -117,6 +118,7 @@ interface InboxParams {
   search?: string;
   filter?: string;
   selectedId?: string;
+  draftPaymentId?:string;
 }
 
 /** Preserve the current filter/search when building inbox URLs. */
@@ -151,11 +153,11 @@ export async function renderInboxList(env: Env, p: InboxParams): Promise<string>
   } else if (p.filter === "molestos") {
     // Clasificación del Analista: revisar estas conversaciones = oro para mejorar.
     conds.push(
-      "EXISTS (SELECT 1 FROM conversation_insights i WHERE i.conversation_id = c.id AND i.sentiment IN ('frustrated','angry'))",
+      "EXISTS (SELECT 1 FROM conversation_insights i WHERE i.conversation_id = c.id AND i.analyzed_at >= COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.role='user'),0) AND i.sentiment IN ('frustrated','angry'))",
     );
   } else if (p.filter === "contentos") {
     conds.push(
-      "EXISTS (SELECT 1 FROM conversation_insights i WHERE i.conversation_id = c.id AND i.sentiment = 'positive')",
+      "EXISTS (SELECT 1 FROM conversation_insights i WHERE i.conversation_id = c.id AND i.analyzed_at >= COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.role='user'),0) AND i.sentiment = 'positive')",
     );
   }
   const whereSql = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
@@ -166,7 +168,7 @@ export async function renderInboxList(env: Env, p: InboxParams): Promise<string>
        (SELECT COUNT(*) FROM leads l WHERE l.conversation_id = c.id) as lead_count,
        (SELECT status FROM leads l WHERE l.conversation_id = c.id ORDER BY created_at DESC LIMIT 1) as lead_status,
        (SELECT COUNT(*) FROM tickets t WHERE t.conversation_id = c.id AND t.status != 'resolved') as open_tickets,
-       (SELECT sentiment FROM conversation_insights i WHERE i.conversation_id = c.id) as ai_sentiment
+       (SELECT sentiment FROM conversation_insights i WHERE i.conversation_id = c.id AND i.analyzed_at >= COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.role='user'),0)) as ai_sentiment
      FROM conversations c
      ${whereSql}
      ORDER BY c.last_message_at DESC LIMIT 50`,
@@ -267,6 +269,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
 
   const now = Date.now();
   const paused = conv.paused_until && conv.paused_until > now;
+  const whatsappWindow=conv.channel==='zernio'?await conversationWindow(db,convId,now):null;
   const openTicket =
     (await db.first<{ n: number }>(
       "SELECT COUNT(*) as n FROM tickets WHERE conversation_id = ? AND status != 'resolved'",
@@ -289,6 +292,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
   // lista de conversaciones ya filtraba así (solo frustrated/angry).
   const sentBadge =
     insight?.sentiment &&
+    insight.analyzed_at >= Math.max(0, ...msgs.filter(m => m.role === "user").map(m => m.created_at)) &&
     insight.sentiment !== "neutral" &&
     SENTIMENT_BADGE[insight.sentiment]
       ? `<span style="${statusBadge(SENTIMENT_COLOR[insight.sentiment])}">${SENTIMENT_BADGE[insight.sentiment].txt}</span>`
@@ -322,6 +326,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
     ${bloqueContacto(conv.channel, conv.channel_user_id)}
     <span style="${smallPill("var(--info)")}">${escapeHtml(channelLabel(conv.channel))}</span>
     ${statusPill}
+    ${whatsappWindow?`<span style="${statusBadge(whatsappWindow.open&&whatsappWindow.remainingMs>2*60*60_000?'var(--info)':'var(--bad)')}">${escapeHtml(windowLabel(whatsappWindow))}</span>`:''}
     ${sentBadge}
     ${openTicket > 0 ? `<span style="${statusBadge("var(--accent-2)")}">🔔 ticket abierto</span>` : ""}
     ${controls}
@@ -384,19 +389,20 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
 
 // --- Composer (static per selection — NOT inside the polled fragment) ---------
 
-function renderComposer(convId: string): string {
+function renderComposer(convId: string,draftText='',draftPaymentId=''): string {
   const id = encodeURIComponent(convId);
   return `
   <div style="border-top:1px solid var(--line);background:var(--panel);padding:12px;display:flex;flex-direction:column;gap:8px">
     <div id="suggestion-box"></div>
-    <form hx-post="/admin/conversations/${id}/reply" hx-target="#send-status" hx-swap="innerHTML"
-          hx-on::after-request="if(event.detail.xhr.getResponseHeader('X-Sent')==='1')this.reset()"
+    <form hx-post="/admin/conversations/${id}/reply" hx-target="#send-status" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]"
+          hx-on::after-request="if(event.detail.xhr.getResponseHeader('X-Sent')==='1'){this.reset();this.querySelector('[name=text]').value='';this.querySelector('[name=text]').defaultValue='';this.querySelector('[name=draft_payment_id]').value=''}"
           style="display:flex;align-items:flex-end;gap:9px">
+      <input type="hidden" name="draft_payment_id" value="${escapeHtml(draftPaymentId)}">
       <textarea name="text" id="reply-text" rows="2" required
                 aria-label="Mensaje al cliente. Enter para enviar; Shift+Enter para una nueva línea."
                 onkeydown="if(event.key==='Enter' &amp;&amp; !event.shiftKey &amp;&amp; !event.isComposing &amp;&amp; event.keyCode!==229){event.preventDefault();if(!event.repeat &amp;&amp; this.value.trim() &amp;&amp; !this.form.classList.contains('htmx-request'))this.form.requestSubmit()}"
                 placeholder="Responde como humano — se envía por el canal del cliente y el bot se pausa…"
-                style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--cream);padding:10px 12px;font-size:12.5px;resize:none;outline:none"></textarea>
+                style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--cream);padding:10px 12px;font-size:12.5px;resize:none;outline:none">${escapeHtml(draftText)}</textarea>
       <button type="button" hx-post="/admin/conversations/${id}/suggest" hx-target="#suggestion-box" hx-swap="innerHTML"
               class="chip" style="background:var(--panel2);border:1px solid var(--linelit);border-radius:8px;color:var(--accent-2);padding:11px 13px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px" title="El co-pilot sugiere una respuesta">
         <i data-lucide="sparkles" width="13" height="13"></i> Sugerir
@@ -434,11 +440,11 @@ export async function renderInbox(env: Env, p: InboxParams): Promise<string> {
   const totalLeads = (await db.first<{ n: number }>("SELECT COUNT(*) as n FROM leads"))?.n ?? 0;
   const nMolestos =
     (await db.first<{ n: number }>(
-      "SELECT COUNT(*) as n FROM conversation_insights WHERE sentiment IN ('frustrated','angry')",
+      "SELECT COUNT(*) as n FROM conversation_insights i JOIN conversations c ON c.id=i.conversation_id WHERE i.sentiment IN ('frustrated','angry') AND i.analyzed_at >= COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.role='user'),0)",
     ))?.n ?? 0;
   const nContentos =
     (await db.first<{ n: number }>(
-      "SELECT COUNT(*) as n FROM conversation_insights WHERE sentiment = 'positive'",
+      "SELECT COUNT(*) as n FROM conversation_insights i JOIN conversations c ON c.id=i.conversation_id WHERE i.sentiment = 'positive' AND i.analyzed_at >= COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.role='user'),0)",
     ))?.n ?? 0;
   const needAttention =
     (await db.first<{ n: number }>(
@@ -464,13 +470,16 @@ export async function renderInbox(env: Env, p: InboxParams): Promise<string> {
   let rightPane: string;
   if (p.selectedId) {
     const thread = await renderThreadLive(env, p.selectedId);
+    const saved=await new Db(env.DB).first<{metadata:string|null}>('SELECT metadata FROM conversations WHERE id=?',[p.selectedId]);
+    const draft=appointmentDraft(saved?.metadata);
+    const prepared=p.draftPaymentId&&draft?.paymentId===p.draftPaymentId&&!draft.sentAt?draft:null;
     rightPane = `
       <div id="thread-live" class="flex flex-col flex-1 min-h-0"
            hx-get="/admin/conversations/thread/${encodeURIComponent(p.selectedId)}"
            hx-trigger="every 5s[window.puedeRefrescar('msgscroll')]" hx-swap="innerHTML">
         ${thread}
       </div>
-      ${renderComposer(p.selectedId)}`;
+      ${renderComposer(p.selectedId,prepared?.text,prepared?.paymentId)}`;
   } else {
     rightPane = `
       <div class="flex-1 flex items-center justify-center" style="font-size:12.5px;color:var(--dim);background:var(--bg)">

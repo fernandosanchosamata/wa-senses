@@ -9,9 +9,14 @@ import { adminApp } from '../../src/admin/routes';
 import type { Env } from '../../src/env';
 import { resolveAgentConfig } from '../../src/settings-loader';
 import { saveReceipt,type Receipt } from '../../src/commerce/receipts';
+import { buildTools } from '../../src/tools';
+import { commercialToolReply } from '../../src/commerce/replies';
+import { catalogReply } from '../../src/commerce/replies';
+import { catalogRequest } from '../../src/commerce/catalog-request';
+import { selectedOffer } from '../../src/commerce/selection';
 
 let mf:Awaited<ReturnType<typeof createTestMiniflare>>,env:Env,repo:CommerceRepo,conv:string;
-const offer:Omit<Offer,'updated_at'>={id:'test',name:'Consulta regular',category:'Junior',description:'Consulta individual',modality:'Presencial',sessions:1,includes_report:0,price_minor:8000,advance_minor:2000,terms:'La fecha se confirma por coordinación humana.',source:'Test',active:1,conflict:0,valid_until:null};
+const offer:Omit<Offer,'updated_at'>={id:'test',name:'Consulta regular',category:'Junior',description:'Consulta individual',modality:'Presencial',sessions:1,includes_report:0,price_minor:8000,advance_minor:2000,terms:'La fecha se confirma por coordinación humana.',source:'Test',active:1,conflict:0,valid_until:null,audiences:'children,adolescents,adults'};
 const auth={Authorization:'Basic '+Buffer.from('admin:secret123').toString('base64')};
 beforeAll(async()=>{mf=await createTestMiniflare();env={DB:await mf.getD1Database('DB'),BOT_NAME:'Asistente',BUSINESS_NAME:'Senses',BOT_TIER:'pro',BOT_LANGUAGE:'es',BUFFER_SECONDS:'8',DASHBOARD_PASSWORD:'secret123',KB:{deleteByIds:vi.fn(),upsert:vi.fn()},AI:{run:vi.fn(async()=>({data:[[0.1]]}))}} as unknown as Env;repo=new CommerceRepo(env);});
 afterAll(async()=>{await mf.dispose();});
@@ -30,6 +35,70 @@ async function acceptedRequest(){
   return {q,p:await repo.accept(conv,(q as any).quoteId)};
 }
 describe('Senses commercial lifecycle',()=>{
+  it('preserves audience data, rejects invalid ages, and blocks unknown eligibility',async()=>{
+    await repo.save({...offer,audiences:'children',age_min:6,age_max:12,category_description:'Descripción aprobada'});
+    expect(await repo.get('test')).toMatchObject({audiences:'children',age_min:6,age_max:12});
+    await expect(repo.save({...offer,age_min:10,age_max:5})).rejects.toThrow('Edad');
+    expect(await repo.search('consulta adultos')).toEqual([]);
+    await new MessagesRepo(repo.db).append(conv,'user','Para un niño de 13 años');
+    expect(await repo.quote(conv,'test')).toMatchObject({error:'audience_excluded'});
+    await repo.save({...offer,audiences:'',age_min:null,age_max:null});
+    expect(await repo.quote(conv,'test')).toMatchObject({error:'audience_pending'});
+  });
+  it('resolves a category or number against the last actual listing only',async()=>{
+    await new MessagesRepo(repo.db).append(conv,'assistant','1. Consulta Junior',{toolCalls:[{toolName:'catalogQuery',input:{query:'consulta'},offerIds:['test']}]});
+    expect(await selectedOffer(repo,conv,'1')).toBe('test');
+    expect(await selectedOffer(repo,conv,'Junior')).toBe('test');
+    expect(await selectedOffer(repo,conv,'Sí')).toBeNull();
+    expect(await selectedOffer(repo,conv,'2')).toBeNull();
+    const q=await repo.quote(conv,(await selectedOffer(repo,conv,'1'))!);
+    expect(q).toHaveProperty('quoteId');
+  });
+  it('ranks the requested service above unrelated partial matches and retains categories',async()=>{
+    await repo.save({...offer,id:'evaluation-junior',name:'Paquete de evaluación psicológica'});
+    await repo.save({...offer,id:'evaluation-master',name:'Paquete de evaluación psicológica',category:'Máster'});
+    await repo.save({...offer,id:'certificate',name:'Evaluación para certificado'});
+    await repo.save({...offer,id:'report',name:'Informe psicológico'});
+    const matches=await repo.search('evaluacion psicologica niño');
+    expect(matches.map(o=>o.id).sort()).toEqual(['evaluation-junior','evaluation-master']);
+    const query=catalogRequest('muéstrame opciones de servicios para una evaluación psicológica infantil');
+    const tools=buildTools({env,getConversationId:()=>conv});
+    const result=await tools.catalogQuery.execute({query});
+    const reply=catalogReply(result);
+    expect(reply).toContain('Junior');
+    expect(reply).toContain('Máster');
+    expect(reply).not.toContain('certificado');
+    expect(await repo.db.all('SELECT * FROM commercial_quotes')).toHaveLength(0);
+    expect(await repo.search('*')).toHaveLength(5);
+    expect(await repo.search('servicioinexistente')).toEqual([]);
+  });
+  it('delivers payment instructions saved in the admin panel through the registered tool',async()=>{
+    const {q}=await acceptedRequest();
+    const instructions='Yape: 900000000\nTitular: Destinatario de prueba';
+    const response=await adminApp.request('/commercial/settings',{method:'POST',headers:auth,body:new URLSearchParams({commercial_payment_instructions:instructions,senses_commercial_enabled:'on'})},env);
+    expect(response.status).toBe(302);
+    const tools=buildTools({env,getConversationId:()=>conv});
+    const config=await resolveAgentConfig(env,Object.keys(tools));
+    expect(config.enabledToolNames).toContain('acceptQuote');
+    expect(config.systemPrompt).toContain('SÍ están configuradas');
+    expect(config.systemPrompt).not.toContain(instructions);
+    const result=await tools.acceptQuote.execute({quoteId:(q as any).quoteId});
+    expect(result).toMatchObject({instructions,status:'pending'});
+    expect(commercialToolReply('acceptQuote',result)).toContain(instructions);
+  });
+  it('refreshes payment availability each turn without disclosing details or bypassing acceptance',async()=>{
+    const settings=new SettingsRepo(repo.db);
+    await settings.set('senses_commercial_enabled','1');
+    const tools=Object.keys(buildTools({env,getConversationId:()=>conv}));
+    expect((await resolveAgentConfig(env,tools)).systemPrompt).toContain('NO están configuradas');
+    await settings.set('commercial_payment_instructions','Yape: 900000000');
+    const cfg=await resolveAgentConfig(env,tools);
+    expect(cfg.systemPrompt).toContain('SÍ están configuradas');
+    expect(cfg.systemPrompt).toContain('Una pregunta sobre disponibilidad de datos no es aceptación');
+    expect(cfg.systemPrompt).not.toContain('900000000');
+    await settings.set('disabled_tools','acceptQuote');
+    expect((await resolveAgentConfig(env,tools)).systemPrompt).not.toContain('<estado_actual_de_pago>');
+  });
   it('archives the screenshot atomically, preserves visible fields and never verifies payment',async()=>{
     const {p}=await acceptedRequest();
     await new SettingsRepo(repo.db).set('commercial_payment_recipient','Senses Psicologos');
@@ -86,7 +155,7 @@ describe('Senses commercial lifecycle',()=>{
     expect(await repo.db.first('SELECT status FROM leads WHERE id=?',[`quote:${(q as any).quoteId}`])).toMatchObject({status:'new'});
     expect(await repo.paymentStatus('other',(p as any).paymentId)).toBeNull();
     expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(0);
-    expect(await repo.accept(conv,(q as any).quoteId)).toMatchObject({paymentId:(p as any).paymentId});
+    expect(await repo.accept(conv,(q as any).quoteId)).toMatchObject({paymentId:(p as any).paymentId,instructions:'Transferencia a destinatario verificado de prueba'});
     await repo.verify((p as any).paymentId,'REF-1','Caja Test');
     await repo.verify((p as any).paymentId,'REF-1','Caja Test');
     expect(await repo.paymentStatus(conv,(p as any).paymentId)).toMatchObject({status:'verified'});
@@ -133,7 +202,7 @@ describe('Senses commercial lifecycle',()=>{
     const settings=await new SettingsRepo(repo.db).all();
     expect(settings.business_context).toBe('Contexto existente');
     expect(settings.custom_instructions).toBe('Instrucciones existentes');
-    expect(settings.commercial_terms).toBe('Condiciones generales editadas');
+    expect(settings.commercial_terms).toBeUndefined();
     const cfg=await resolveAgentConfig(env,['catalogQuery','scheduleAppointment']);
     expect(cfg.sensesCommercial).toBe(true);
     expect(cfg.enabledToolNames).toEqual(['catalogQuery']);
@@ -165,5 +234,21 @@ describe('Senses commercial lifecycle',()=>{
     const invalid=await adminApp.request('/commercial/save',{method:'POST',headers,body:new URLSearchParams({id:'modal-test',name:'No guardar',price:'incorrecto'})},env);
     expect(invalid.status).toBe(400);
     expect(await repo.get('modal-test')).toMatchObject({name:'Consulta <especial>',price_minor:9050});
+  });
+  it('limits modality choices and preserves existing custom text until explicitly changed',async()=>{
+    const headers={...auth,'HX-Request':'true'};
+    const post=(data:Record<string,string>)=>adminApp.request('/commercial/save',{method:'POST',headers,body:new URLSearchParams(data)},env);
+    const html=await (await adminApp.request('/commercial/offer/test',{headers},env)).text();
+    expect(html).toContain('<select name="modality"');
+    expect(html).toContain('value="Presencial" selected');
+    expect(html).not.toContain('Modalidad y sede');
+    expect((await post({id:'test',name:offer.name,modality:'Ambas'})).status).toBe(200);
+    expect(await repo.get('test')).toMatchObject({modality:'Ambas'});
+    expect((await post({id:'test',name:offer.name,modality:'Domicilio inventado'})).status).toBe(400);
+    await repo.save({...offer,modality:'Pendiente de confirmar'});
+    const legacy=await (await adminApp.request('/commercial/offer/test',{headers},env)).text();
+    expect(legacy).toContain('Valor anterior: Pendiente de confirmar');
+    expect((await post({id:'test',name:offer.name,modality:'Pendiente de confirmar'})).status).toBe(200);
+    expect((await post({id:'new-modality',name:'Nuevo',modality:'Pendiente de confirmar'})).status).toBe(400);
   });
 });

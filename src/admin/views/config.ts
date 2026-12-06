@@ -5,7 +5,6 @@
 // textareas with clear labels (no jargon). The form POSTs to /admin/config.
 import type { Env } from "../../env";
 import { SETTING_KEYS } from "../../db/settings";
-import { renderLlmSection } from "./llm-config";
 import { renderIdentitySection } from "./identity-config";
 import {
   CONTROL_LIST,
@@ -100,6 +99,14 @@ function renderTextField(opts: {
     </div>`;
 }
 
+
+/** Independent HTMX forms reuse the existing inline save/status pattern. */
+function sectionForm(id: string, content: string): string {
+  const close = content.lastIndexOf('</');
+  const footer = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><button type="submit" class="bigbtn" style="background:var(--accent);color:#fff;border-radius:8px;padding:10px 16px">Guardar</button><span id="save-${id}" role="status" aria-live="polite" style="font-size:12px"></span></div>`;
+  return `<form method="post" action="/admin/config" hx-post="/admin/config" hx-target="#save-${id}" hx-disabled-elt="find button[type=submit]" hx-on::before-request="this.querySelector('[role=status]').textContent='Guardando…'" hx-on::response-error="var s=this.querySelector('[role=status]');s.style.color='#b91c1c';s.textContent=event.detail.xhr.responseText" hx-on::send-error="var s=this.querySelector('[role=status]');s.style.color='#b91c1c';s.textContent='No se pudo conectar. Inténtalo de nuevo.'"><input type="hidden" name="config_section" value="${id}">${content.slice(0,close)}${footer}${content.slice(close)}</form>`;
+}
+
 /**
  * Render the Config tab. Receives the current settings overlay (Record from
  * SettingsRepo.all()). `saved` shows the "Guardado ✓" confirmation banner after
@@ -121,8 +128,8 @@ export function renderConfig(
        </div>`
     : "";
 
-  const body = `
-    <form method="POST" action="/admin/config" style="display:flex;flex-direction:column;gap:24px">
+  let body = `
+    <div style="display:flex;flex-direction:column;gap:24px">
       ${savedBanner}
 
       <div style="display:flex;flex-direction:column;gap:3px">
@@ -130,35 +137,51 @@ export function renderConfig(
           Panel de configuración · ${esc(env.BUSINESS_NAME)}
         </h2>
         <p style="font-size:13px;color:#64748b;margin:0;font-weight:500">
-          Ajuste cómo se comporta su bot. Los cambios se guardan al presionar el botón de abajo.
+          Cada sección se guarda por separado, sin recargar la página.
         </p>
       </div>
 
       <!-- Card-based controls (tono, velocidad, estilo, cerebro, estado) -->
       ${renderIdentitySection(env, settings)}
-      <section class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px">
-        <div style="max-width:620px"><h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Avisos al equipo</h3><p class="text-slate-500 text-[12px]" style="margin:6px 0 0">Elige quién recibe los avisos de interesados, por correo o Telegram, y cómo continúa el bot.</p></div>
-        <a href="/admin/notifications" class="ghostbtn" style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--linelit);background:var(--panel);color:var(--muted);padding:10px 16px;font-size:12.5px;font-weight:600;text-decoration:none"><i data-lucide="bell" width="16" height="16"></i> Configurar avisos</a>
+      <section id="payments" class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:16px">
+        <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Pagos</h3>
+        <p class="text-dim text-[12px]">Datos oficiales comunes a todos los servicios. El asistente los entrega después de la aceptación de la propuesta. Los precios y adelantos se editan en Servicios y tarifas.</p>
+        <label for="commercial_payment_instructions" class="font-display font-semibold text-[12.5px] text-cream">Instrucciones oficiales de pago</label>
+        <textarea id="commercial_payment_instructions" name="commercial_payment_instructions" rows="6" maxlength="12000" style="${INPUT_STYLE};resize:vertical">${esc(settings.commercial_payment_instructions??'')}</textarea>
+        ${renderTextField({name:'commercial_payment_recipient',label:'Nombre del destinatario esperado',help:'Titular que el equipo debe revisar en los comprobantes. La validación del pago es manual.',value:settings.commercial_payment_recipient??''})}
       </section>
-      <div class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:20px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
+      <section id="emergency-response" class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:16px">
+        <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Atención ante emergencias</h3>
+        <label for="senses_safety_message" class="font-display font-semibold text-[12.5px] text-cream">Información adicional ante emergencias (opcional)</label>
+        <textarea id="senses_safety_message" name="senses_safety_message" rows="4" maxlength="12000" style="${INPUT_STYLE};resize:vertical">${esc(settings.senses_safety_message??'')}</textarea>
+        <p class="text-dim text-[12px]">El asistente ya tiene una respuesta definida para emergencias. Si lo necesitas, puedes añadir contactos de emergencia u otros recursos de ayuda confirmados por SENSES. Esta información se incluirá como complemento. Puedes dejar este campo vacío.</p>
+      </section>
+      <section class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;align-items:flex-start;gap:18px">
+        <div style="max-width:620px"><h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Avisos al equipo</h3><p class="text-slate-500 text-[12px]" style="margin:6px 0 0">Elige quién recibe los avisos de interesados, por correo o Telegram, y cómo continúa el bot.</p></div>
+        <a href="/admin/notifications" hx-get="/admin/notifications" hx-target="#modal-root" class="ghostbtn" style="display:inline-flex;align-items:center;gap:8px;border:1px solid var(--linelit);background:var(--panel);color:var(--muted);padding:10px 16px;font-size:12.5px;font-weight:600;text-decoration:none"><i data-lucide="bell" width="16" height="16"></i> Configurar avisos</a>
+      </section>
+      <section id="assistant-behavior" class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:20px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
         <div style="display:flex;flex-direction:column;gap:3px;border-bottom:1px solid #f1f5f9;padding-bottom:14px">
           <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Comportamiento del Asistente</h3>
           <p class="text-slate-500 text-[12px] m-0">Define la personalidad, ritmo y respuesta de tu bot en todos los canales.</p>
         </div>
         ${cardGroups}
-      </div>
-
-      <!-- Modelo de IA (BYO provider/key/model) -->
-      ${renderLlmSection(settings, llmTest, env)}
+      </section>
 
       <!-- Free-text settings -->
-      <div class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:20px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
+      <section id="attention-preferences" class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:16px">
+        <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Preferencias de atención</h3>
+        <style>.preference-help{position:relative;display:inline-flex}.preference-help [role=tooltip]{display:none;position:absolute;z-index:10;top:100%;right:0;width:min(320px,75vw);padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--cream);font-size:12px;font-weight:400;box-shadow:0 4px 16px #0002}.preference-help:hover [role=tooltip],.preference-help:focus-within [role=tooltip]{display:block}</style>
+        <div style="display:flex;align-items:center;gap:8px"><label for="custom_instructions" class="font-display font-semibold text-[12.5px] text-cream">Indicaciones del negocio para el asistente</label><span class="preference-help"><button type="button" class="ghostbtn" aria-label="Ayuda sobre las indicaciones del negocio" aria-describedby="attention-help" style="padding:4px;color:var(--muted)"><i data-lucide="info" width="16" height="16"></i></button><span id="attention-help" role="tooltip">Puedes modificar o añadir indicaciones sobre cómo deseas que el asistente atienda a tus clientes. Son preferencias adicionales: no sustituyen las reglas de seguridad, los precios ni el proceso de pagos y citas del sistema.</span></span></div>
+        <textarea id="custom_instructions" name="custom_instructions" rows="5" maxlength="12000" aria-describedby="attention-help" placeholder="Ejemplo: Mantener un trato cordial y formal. Explicar las opciones sin presionar al cliente." style="${INPUT_STYLE};resize:vertical">${esc(settings[SETTING_KEYS.customInstructions]??'')}</textarea>
+        <p class="text-dim text-[12px]">Opcional. Puedes actualizar estas indicaciones o agregar otras cuando lo necesites.</p>
+        ${settings[SETTING_KEYS.systemPromptOverride]?.trim()?'<p style="color:#b45309">Estas indicaciones no se aplican con la configuración técnica actual. Solicita su revisión al administrador.</p>':''}
+      </section>
+      <section id="general-settings" class="bg-panel border border-line" style="border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:20px;box-shadow:0 1px 3px rgba(0,0,0,0.02)">
         <div style="display:flex;flex-direction:column;gap:3px;border-bottom:1px solid #f1f5f9;padding-bottom:14px">
           <h3 class="font-display font-bold text-[14.5px] text-slate-900 m-0">Ajustes generales</h3>
-          <p class="text-slate-500 text-[12px] m-0">Personalidad y palabras clave de escalado humano. El contexto del negocio se edita en Conocimiento.</p>
         </div>
 
-        <a href="/admin/kb#business-context" class="text-[12px]">Editar contexto esencial del negocio →</a>
 
         ${renderTextField({
           name: SETTING_KEYS.escalationKeywords,
@@ -167,15 +190,14 @@ export function renderConfig(
           value: settings[SETTING_KEYS.escalationKeywords] ?? "",
           placeholder: "queja, reembolso, hablar con alguien",
         })}
-      </div>
+      </section>
 
-      <div>
-        <button type="submit" class="bigbtn font-display font-bold text-[13px] cursor-pointer"
-                style="background:var(--accent);border:1px solid var(--accent);border-radius:8px;color:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,0.04);padding:12px 24px;display:inline-flex;align-items:center;gap:8px">
-          <i data-lucide="check" width="16" height="16"></i> Guardar cambios
-        </button>
-      </div>
-    </form>`;
+    </div>`;
 
+  const sections:Record<string,string>={'identity-settings':'identity',payments:'payments','emergency-response':'safety','assistant-behavior':'behavior','attention-preferences':'preferences','general-settings':'general'};
+  body=body.replace(/<section[\s\S]*?<\/section>/g,content=>{
+    const elementId=content.match(/^<section\b[^>]*\bid="([^"]+)"/)?.[1]??'';
+    return sections[elementId]?sectionForm(sections[elementId],content):content;
+  });
   return layout({ title: "Config", activeTab: "config", body, env });
 }

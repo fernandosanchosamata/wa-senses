@@ -1,23 +1,49 @@
 import { money } from './repo';
+import { publicDescription, publicCommercialText } from './public-offers';
+
+/** A successful catalog read remains useful even if the model cannot narrate it. */
+export function catalogReply(value:unknown):string|undefined {
+  if(!value||typeof value!=='object')return;
+  const result=value as {status?:string;humanPricing?:boolean;pendingCount?:number;needsAge?:boolean;requestedAudience?:string;matches?:Array<{name:string;category?:string;description?:string;audienceStatus?:string;ageMin?:number|null;ageMax?:number|null;modality?:string;sessions?:number|null;priceMinor?:number|null;advanceMinor?:number|null;block?:string|null}>};
+  if(result.status==='guidance')return (value as {message?:string}).message;
+  if(result.status!=='found')return;
+  if(!result.matches?.length)return result.pendingCount?'Los servicios relacionados todavía tienen pendiente confirmar el público o las edades atendidas. Nuestro equipo puede ayudarte a confirmar cuáles corresponden a tu solicitud.':undefined;
+  const rows=result.matches.map((offer,index)=>{
+    const blockedPrice=['conflicting_sources','expired','price_missing'].includes(offer.block??'');
+    const description=publicDescription(offer.description??'',offer.category??'');
+    return `${index+1}. ${offer.name}\n${description?`${description}\n`:''}${offer.sessions?`${offer.sessions} ${offer.sessions===1?'sesión':'sesiones'} · `:''}${offer.modality||'Modalidad pendiente de confirmar'}\n${result.humanPricing?'El call center revisará el precio y las opciones de continuidad para tu caso.':`Precio: ${!blockedPrice&&typeof offer.priceMinor==='number'?money(offer.priceMinor):'pendiente de confirmar'}.${!offer.block&&offer.audienceStatus!=='pending'&&typeof offer.advanceMinor==='number'?` Adelanto: ${money(offer.advanceMinor)}.`:''}`}${offer.audienceStatus==='pending'?' Público o edades aplicables pendientes de confirmar; esta opción aún no puede contratarse para tu solicitud.':''}${offer.ageMin!=null&&offer.ageMax!=null?` Edades: ${offer.ageMin} a ${offer.ageMax} años.`:''}${offer.block?' Faltan datos o validaciones para cotizar esta opción.':''}`;
+  });
+  const sameService=new Set(result.matches.map(o=>o.name)).size===1;
+  const body=rows.join('\n\n');
+  return publicCommercialText(`${sameService?'Información de '+result.matches[0].name:'Estos son los servicios con público confirmado'}:\n\n${body}${result.pendingCount?'\n\nHay otros servicios pendientes de confirmar; no los incluyo como opciones disponibles.':''}\n\n${result.humanPricing?'Puedes preguntarme más sobre los servicios. Tu contratación será revisada por el call center.':result.needsAge?(result.requestedAudience==='children'?'¿Qué edad tiene el niño o la niña? Así puedo filtrar las opciones por edad.':'¿Qué edad tiene la persona que recibirá la atención?'): '¿Sobre qué opción te gustaría saber más?'}`);
+}
 
 /** Render contractual amounts from tool data instead of free LLM arithmetic. */
 export function commercialToolReply(name:string,value:unknown):string|undefined {
   if(!value||typeof value!=='object')return;
   const r=value as Record<string,unknown>;
+  if(r.error==='participants_clarification_required')return typeof r.message==='string'&&r.message.trim()
+    ? publicCommercialText(r.message)
+    : 'Claro 💙. Antes de preparar la propuesta, ¿la sesión sería para ti o desean asistir los dos?';
+  if(['first_consultation_required','package_understanding_required','visit_required','patient_age_required','returning_handoff_required'].includes(String(r.error)))return publicCommercialText(String(r.message));
+  if(r.error==='audience_pending')return 'Antes de cotizar, nuestro equipo debe confirmar el público y las edades atendidas por este servicio. No voy a solicitarte un pago mientras falte esa información.';
+  if(r.error==='audience_excluded')return 'Esta opción no corresponde al público o la edad indicados. Podemos revisar otra opción del catálogo.';
   if(name==='submitPaymentReceipt'&&r.receiptId){
-    const issues=Array.isArray(r.issues)?r.issues as string[]:[];
-    return `Recibí y guardé tu comprobante para revisión humana.${issues.length?' Hay datos o coincidencias pendientes de revisar.':''} El pago sigue pendiente de confirmación por el equipo; todavía no hay una cita confirmada.`;
+    return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nUna vez validado, nos pondremos en contacto contigo tan pronto haya un psicólogo disponible para coordinar el día y la hora de tu cita. 🗓️ Si necesitamos aclarar algún dato, te escribiremos por aquí.\n\nTe enviaremos la confirmación de tu cita cuando el horario esté acordado y registrado. 😊';
   }
-  if(r.error)return 'Necesito que el equipo confirme los datos de esta gestión antes de continuar. No he confirmado un pago ni una cita.';
+  if(r.error==='payment_instructions_missing')return 'Todavía no tengo configurados los datos oficiales para el pago. Nuestro equipo debe confirmarlos antes de que puedas hacer el adelanto. No hay una cita confirmada.';
+  if(r.error==='explicit_acceptance_required')return 'Para continuar necesito que confirmes el servicio y el costo de la propuesta presentada. Puedes responder «Sí, estoy de acuerdo» si deseas continuar.';
+  if(r.error==='quote_not_available'||r.error==='quote_changed')return 'Necesito presentarte una propuesta actualizada antes de solicitar el adelanto. La anterior venció o sus datos cambiaron. ¿Qué servicio quieres revisar?';
+  if(r.error)return 'Gracias por tu paciencia 💙. Necesitamos que nuestro equipo revise los datos para poder continuar. Por ahora, esta gestión sigue pendiente de confirmación. Si enviaste un comprobante, puedes consultarnos por aquí para confirmar que quedó recibido. 😊';
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {
-    return `${r.name}${r.category?` · ${r.category}`:''}\nPrecio total: ${money(r.priceMinor)}.\nAdelanto: ${money(r.advanceMinor)}.\nSaldo: ${money(r.balanceMinor)}.\nCondiciones: ${r.terms}\nEl adelanto no confirma la cita; el equipo coordina profesional y horario. ¿Aceptas estas condiciones para continuar?`;
+    return publicCommercialText(`${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ¿Estás de acuerdo con el servicio y el costo para que te comparta los datos de pago?`);
   }
   if(name==='acceptQuote'&&r.paymentId){
-    if(r.status==='verified')return 'El adelanto figura verificado. El equipo humano coordina la atención; el pago por sí solo no confirma una cita.';
-    return `Tu solicitud de pago quedó registrada y está pendiente de verificación.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}\nCaja comprobará la operación. Después se coordinará tu atención; todavía no hay una cita confirmada.`;
+    if(r.status==='verified')return 'El adelanto figura verificado. El equipo de psicólogos coordina la atención; el pago por sí solo no confirma una cita.';
+    return `Te comparto las instrucciones oficiales para hacer el adelanto.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}\nTu solicitud de pago está pendiente de verificación por el equipo. El pago por sí solo no confirma la cita: nuestro equipo se pondrá en contacto contigo para coordinar el profesional y el horario.`;
   }
   if(name==='getPaymentStatus'&&r.status){
-    if(r.coordination_status==='appointment_confirmed')return `La cita está registrada como confirmada con ${r.professional}, el ${r.appointment_at} (${r.appointment_zone}).`;
-    return r.status==='verified'?'El adelanto figura verificado. La cita sigue pendiente de coordinación humana.':'El pago sigue pendiente de verificación por Caja. No puedo confirmar el adelanto ni la cita todavía.';
+    if(r.coordination_status==='appointment_confirmed')return `La cita está registrada como confirmada${r.professional?` con ${r.professional}`:''}, el ${r.appointment_at} (${r.appointment_zone}).`;
+    return r.status==='verified'?'El adelanto figura verificado. La cita sigue pendiente de coordinación con el equipo de psicólogos.':'El pago sigue pendiente de verificación por el equipo. No puedo confirmar el adelanto ni la cita todavía.';
   }
 }

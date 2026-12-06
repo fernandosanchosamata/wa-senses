@@ -1,27 +1,26 @@
-# Carga manual desde el panel
+# Respaldo de contenidos de producción
 
-Los PDF fueron fuentes para preparar estos textos. El sistema no los lee ni los requiere para funcionar. Si cambia la información, se actualiza desde el panel. Estos archivos son una entrega inicial; no se sincronizan con D1.
+Estos archivos contienen una copia de los contenidos leídos de D1. La fecha exacta, los identificadores, los títulos y las huellas SHA-256 se guardan en [el manifiesto](./respaldo-manifiesto.json).
 
-| Archivo | Dónde ingresarlo |
-|---|---|
-| [Servicios y tarifas](./servicios-y-tarifas.txt) | Servicios y tarifas → Nuevo servicio / tarifa. Crear una variante por combinación de servicio y categoría. Es una referencia para completar campos, no un documento RAG. |
-| [Contexto esencial](./contexto-esencial.txt) | Conocimiento → Contexto esencial del negocio |
-| [Instrucciones del agente](./instrucciones-del-agente.txt) | Mi Agente → Flujo → Agente → Instrucciones, con prompt automático |
-| [Documentos explicativos](./conocimiento/) | Conocimiento → Nuevo documento. Usar el nombre del archivo como referencia para el título y pegar su contenido. Un documento por tema. |
-| [Condiciones generales](./condiciones-generales.txt) | Servicios y tarifas → Condiciones generales de contratación |
-| [Pago pendiente de completar](./instrucciones-oficiales-pago-PENDIENTE.txt) | Completar con medios oficiales y quitar las indicaciones internas antes de pegar en Instrucciones oficiales de pago. No publicar los marcadores. |
-| [Mensaje de seguridad](./mensaje-seguridad.txt) | Servicios y tarifas → Mensaje de seguridad |
+| Respaldo | Origen en el panel |
+| --- | --- |
+| [Conocimientos](./conocimiento/) | Conocimiento → Documentos del negocio. Un archivo por documento; el manifiesto conserva su título e identificador. |
+| [Contexto esencial](./contexto-esencial.txt) | Conocimiento → Contexto esencial del negocio. |
+| [Instrucciones del asistente](./instrucciones-del-agente.txt) | Configuración → Preferencias de atención → Indicaciones del negocio para el asistente. |
+| [Instrucciones oficiales de pago](./instrucciones-oficiales-pago.txt) | Configuración → Instrucciones oficiales de pago. |
+| [Destinatario esperado](./destinatario-esperado.txt) | Configuración → Destinatario del pago. |
+| [Información adicional ante emergencias](./mensaje-seguridad.txt) | Configuración → Atención ante emergencias. Es un complemento opcional, no el protocolo completo. |
+| [Configuración del asistente](./configuracion-asistente.txt) | Valores no secretos que complementan la construcción del prompt y la operación. Formato JSON dentro del archivo de texto. |
+| [Estado del prompt](./estado-prompt.txt) | Indica si existe un prompt manual. Si existe, su contenido se incluye en la configuración respaldada. |
 
-En Conocimiento se escribe o pega texto plano y se pulsa Guardar e indexar. No hace falta subir un .txt; es un formato cómodo para entregar y editar el texto. Al guardar, el sistema conserva el original en D1 y genera los fragmentos de Vectorize.
+El prompt automático se reconstruye mediante el código y la configuración vigente. Este respaldo debe conservarse junto con la versión correspondiente del proyecto. No representa una copia de cada prompt enviado al modelo, que también depende del contexto de la conversación.
 
-Las categorías se escriben libremente en cada variante; no hay que modificar un array ni el código. Los precios y adelantos exactos se guardan en campos estructurados del catálogo.
+El respaldo no contiene claves API, contraseñas, comprobantes ni conversaciones. No es un respaldo completo de la base de datos ni del catálogo de servicios.
 
-Activar «Flujo comercial con coordinación humana» desde Servicios y tarifas cuando corresponda. Esta opción controla la coordinación, la exclusión de agenda autónoma y las reglas del flujo; no carga contenido ni cambia el contexto o las instrucciones.
+## Actualizar el respaldo
 
-Las condiciones generales sirven como plantilla al editar ofertas: no reescriben condiciones particulares ni cotizaciones ya aceptadas. El texto entregado contiene lo documentado y las derivaciones acordadas; no es un contrato completo. Faltan adelantos, momento de pago del saldo, vigencias y otras condiciones identificadas en el [cuestionario de Gerencia](../../cuestionario-gerencia-senses.md).
+Desde la raíz del proyecto, ejecutar `node scripts/backup-business-content.cjs` con acceso autorizado a Cloudflare. El proceso lee producción, actualiza las copias locales y verifica su contenido. No escribe en D1 ni modifica Vectorize. No realiza envíos ni ejecuta tests.
 
-El mensaje de seguridad es una propuesta breve basada en las reglas acordadas. El servidor ya antepone un mensaje sobre peligro inmediato y límites del canal. SENSES debe definir responsables, cobertura y recursos locales antes del piloto; no se inventaron teléfonos ni plazos.
+Los cambios del panel no actualizan estos archivos automáticamente. Volver a ejecutar la exportación cuando se necesite una copia vigente. Desplegar el Worker tampoco carga estos textos: restaurarlos exige una operación explícita.
 
-En Servicios y tarifas, configurar también el nombre del destinatario esperado para comparar las capturas. Las capturas de Yape, Plin o bancos se guardan con sus datos visibles en Caja y coordinación. Un dato ausente, monto no mayor a S/1, operación repetida o discrepancia se señala para revisión. No confundir comprobante recibido con pago verificado. Límite por captura: 5 MB, PNG/JPEG/WebP; imagen privada guardada en D1 por fragmentos. No se indexa como conocimiento ni se publica mediante un enlace de WhatsApp.
-
-Las tarifas con contradicción o acceso restringido se mantienen bloqueadas o inactivas según la referencia. La primera orientación no hereda automáticamente el precio de una consulta regular.
+El archivo `instrucciones-oficiales-pago-PENDIENTE.txt` es una plantilla histórica y no representa la configuración vigente. Para pagos, usar exclusivamente el respaldo indicado en la tabla. Otros documentos históricos de la carpeta superior pueden corresponder a versiones anteriores.

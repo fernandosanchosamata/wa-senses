@@ -31,6 +31,7 @@ const MAX_MSG_CHARS = 500;
 
 const insightSchema = z.object({
   sentiment: z.enum(["positive", "neutral", "frustrated", "angry"]),
+  sentiment_evidence: z.string().max(500).nullable().default(null),
   resolution: z.enum(["resolved", "unresolved", "escalated", "abandoned"]),
   bot_score: z.number().int().min(1).max(5),
   topics: z.array(z.string()).max(6).default([]),
@@ -41,6 +42,8 @@ const insightSchema = z.object({
 });
 
 export interface AnalyzeOptions {
+  /** Internal targeted mode: only this conversation, and only if it has no analysis yet. */
+  conversationId?: string;
   /** Max conversations to grade in this run (cost guard). */
   limit?: number;
   /** Injectable clock for tests. */
@@ -115,6 +118,7 @@ Analiza la conversación completa y responde SOLO con un objeto JSON válido, si
 
 {
   "sentiment": "positive" | "neutral" | "frustrated" | "angry",
+  "sentiment_evidence": "cita textual del cliente" | null,
   "resolution": "resolved" | "unresolved" | "escalated" | "abandoned",
   "bot_score": 1-5,
   "topics": ["tema1", "tema2"],
@@ -125,6 +129,8 @@ Analiza la conversación completa y responde SOLO con un objeto JSON válido, si
 }
 
 Criterios:
+- Para sentiment usa neutral por defecto. frustrated/angry requieren una queja, enojo o disgusto claros expresados por el CLIENTE en sus últimos cinco mensajes. No infieras molestia por fallos del bot, tickets, preguntas repetidas, silencio, pedir confirmación, respuestas breves o una objeción de precio como "me parece caro". Evalúa la emoción actual, no una reacción antigua ya superada.
+- sentiment_evidence: para frustrated/angry copia literalmente una frase del CLIENTE que demuestre esa emoción; nunca palabras del bot, herramientas o dueño. Si no existe evidencia clara, usa neutral y null.
 - sentiment: emoción del CLIENTE al final de la conversación.
 - resolution: "escalated" si intervino un humano o se creó un ticket; "abandoned" si el cliente dejó de responder sin resolución clara.
 - bot_score: calidad de las respuestas del bot (exactitud, tono, brevedad, no inventar).
@@ -168,20 +174,36 @@ export async function analyzeConversations(
   const msgs = new MessagesRepo(db);
   const insights = new InsightsRepo(db);
 
-  const pending = await pickPending(db, now, limit);
+  const pending = opts.conversationId
+    ? await db.all<PendingConv>(`SELECT c.id,
+        (SELECT COUNT(*) FROM tickets t WHERE t.conversation_id=c.id AND t.status!='resolved') AS open_tickets
+        FROM conversations c LEFT JOIN conversation_insights i ON i.conversation_id=c.id
+        WHERE c.id=? AND (i.conversation_id IS NULL OR trim(COALESCE(i.summary,''))='')
+        AND (SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id)>=2`,[opts.conversationId])
+    : await pickPending(db, now, limit);
   let analyzed = 0;
   let errors = 0;
 
   const { model } = createModel(env, "fast", await loadLlmOverrides(env));
 
   for (const conv of pending) {
+    const lockToken=crypto.randomUUID();
+    const lock=await db.run(`INSERT INTO conversation_analysis_locks(conversation_id,token,expires_at) VALUES(?,?,?)
+      ON CONFLICT(conversation_id) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at
+      WHERE conversation_analysis_locks.expires_at<?`,[conv.id,lockToken,Date.now()+180_000,Date.now()]);
+    if(!lock.meta.changes)continue;
     try {
+      // Recheck after acquiring the shared lock: another worker may have finished since selection.
+      const existing=await insights.getByConversation(conv.id);
+      const latest=await db.first<{last_message_at:number}>('SELECT last_message_at FROM conversations WHERE id=?',[conv.id]);
+      if(existing&&(opts.conversationId?!!existing.summary?.trim():existing.analyzed_at>=(latest?.last_message_at??0)))continue;
       const history = await msgs.lastN(conv.id, TRANSCRIPT_MESSAGES);
       const transcript = buildTranscript(history);
       if (!transcript.trim()) continue;
 
       const result = await generateText({
         model,
+        abortSignal: AbortSignal.timeout(60_000),
         prompt: gradingPrompt(env, transcript, conv.open_tickets > 0),
       });
 
@@ -195,7 +217,10 @@ export async function analyzeConversations(
       const input: UpsertInsightInput = {
         conversationId: conv.id,
         analyzedAt: now,
-        sentiment: insight.sentiment,
+        sentiment: (insight.sentiment === "frustrated" || insight.sentiment === "angry") &&
+          (!insight.sentiment_evidence?.trim() || !history.filter(m => m.role === "user").slice(-5)
+            .some(m => m.content.slice(0, MAX_MSG_CHARS).includes(insight.sentiment_evidence!.trim())))
+          ? "neutral" : insight.sentiment,
         resolution: insight.resolution,
         botScore: insight.bot_score,
         topics: insight.topics,
@@ -211,6 +236,8 @@ export async function analyzeConversations(
     } catch (e) {
       errors++;
       console.error(`[insights] failed to analyze ${conv.id}:`, e);
+    } finally {
+      await db.run('DELETE FROM conversation_analysis_locks WHERE conversation_id=? AND token=?',[conv.id,lockToken]);
     }
   }
 

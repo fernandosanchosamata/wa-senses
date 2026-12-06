@@ -36,11 +36,7 @@ const XAI_DEFAULTS: Record<Tier, string> = {
   smart: "grok-4",
 };
 
-/**
- * Owner overrides from the dashboard (D1 `settings`): provider, BYO API key
- * and/or a concrete model id. Anything empty falls back to env behavior.
- * Load with `loadLlmOverrides()` (settings-loader) and pass to createModel.
- */
+/** Server-side model options. API key fields are legacy and are never used for authentication. */
 export interface LlmOverrides {
   provider?: string;
   apiKey?: string;
@@ -77,7 +73,7 @@ export function modelIdFor(env: Env, provider: LlmProvider, tier: Tier): string 
   if (provider === "google") return (tier === "smart" ? env.GOOGLE_MODEL_SMART : env.GOOGLE_MODEL_FAST)?.trim() || "gemini-flash-lite-latest";
   if (provider === "openrouter") {
     const id = (tier === "smart" ? env.OPENROUTER_MODEL_SMART : env.OPENROUTER_MODEL_FAST)?.trim();
-    if (!id) throw new Error("OpenRouter: configura un identificador de modelo en el panel");
+    if (!id) throw new Error("OpenRouter: configura el modelo en las variables del Worker");
     return id;
   }
   if (provider === "openai") {
@@ -155,12 +151,7 @@ function providerInit(env: Env, provider: LlmProvider, apiKey: string) {
   };
 }
 
-/**
- * Build the AI SDK model for the given tier. Dashboard overrides (BYO key /
- * provider / concrete model) win over env. Si el dueño eligió un proveedor
- * para el que no hay NINGUNA llave (ni suya ni del sistema), caemos al default
- * del env — el bot nunca se queda mudo por una config incompleta.
- */
+/** Build the configured model using credentials exclusively from Worker secrets. */
 export function createModel(env: Env, tier: Tier, ov?: LlmOverrides): ResolvedModel {
   const ovModel = (ov?.model ?? "").trim();
   const ovProviderRaw = (ov?.provider ?? "").trim().toLowerCase();
@@ -177,11 +168,10 @@ export function createModel(env: Env, tier: Tier, ov?: LlmOverrides): ResolvedMo
   if (!provider) provider = resolveProvider(env);
   if (provider === "openai" && /^gemini/i.test(ovModel)) provider = "google";
 
-  const ovKey = cleanKey(ov?.apiKeys?.[provider]) || cleanKey(ov?.apiKey);
-  let apiKey = ovKey || cleanKey(envKeyFor(env, provider));
+  const apiKey = cleanKey(envKeyFor(env, provider));
   let useOvModel = ovModel;
   if (!apiKey) {
-    throw new Error(`Falta configurar la API key de ${provider} en el panel o en el entorno`);
+    throw new Error(`Falta configurar la API key de ${provider} como secreto del Worker`);
   }
 
   const modelId = useOvModel || (tier === "smart" ? ov?.smartModel : ov?.fastModel)?.trim() || modelIdFor(env, provider, tier);
@@ -237,8 +227,8 @@ export function fallbackModel(
 ): ResolvedModel | null {
   if (overrides?.fallbackProvider === "none") return null;
   if (overrides?.fallbackProvider && isLlmProvider(overrides.fallbackProvider)) {
-    if (!overrides.apiKeys?.[overrides.fallbackProvider]?.trim() && !envKeyFor(env, overrides.fallbackProvider)) return null;
-    return createModel(env, tier, { provider: overrides.fallbackProvider, model: overrides.fallbackModel, apiKeys: overrides.apiKeys });
+    if (!envKeyFor(env, overrides.fallbackProvider)) return null;
+    return createModel(env, tier, { provider: overrides.fallbackProvider, model: overrides.fallbackModel });
   }
   const order: LlmProvider[] = ["anthropic", "openai", "xai"];
   for (const p of order) {

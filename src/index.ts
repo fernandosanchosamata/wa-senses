@@ -297,6 +297,8 @@ export default {
     app.fetch(request, env, ctx),
   async scheduled(event: ScheduledController, env: Env): Promise<void> {
     env = await loadIdentityEnv(env);
+    const {notifyWindowDeadlines}=await import('./notifications/window-deadline');
+    await notifyWindowDeadlines(env).catch(()=>console.error('[windowDeadline] Could not process email reminders'));
     // Follow-up bot: UN mensaje breve de seguimiento a leads que lo ameritan
     // (venta abierta / 4+ preguntas), dentro de la ventana de 24h y máximo una
     // vez por conversación. Acotado por caps internos.

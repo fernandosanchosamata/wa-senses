@@ -6,6 +6,7 @@ node_modules/
 CAMBIOS.log
 .DS_Store
 dist/
+output/
 .playwright-cli/
 .bot-setup.json
 .bot-state.json

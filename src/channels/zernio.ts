@@ -103,6 +103,8 @@ export function parseZernioEvent(body: any, _env: Env): IncomingMessage | null {
     channel: "zernio",
     channelUserId,
     displayName,
+    senderPhone: typeof (body.message?.sender?.phoneNumber ?? data.message?.sender?.phoneNumber ?? data.sender?.phoneNumber)==='string'
+      ? (body.message?.sender?.phoneNumber ?? data.message?.sender?.phoneNumber ?? data.sender?.phoneNumber) : undefined,
     text,
     audioUrl,
     imageUrl,
@@ -189,9 +191,12 @@ export const zernioAdapter: ChannelAdapter = {
       });
 
       if (!res.ok) {
+        console.error('[zernio.send]',{conversationId,part:i+1,total:reply.chunks.length,status:res.status,accepted:false});
         await res.body?.cancel();
         throw new Error(`Zernio rejected reply: HTTP ${res.status}`);
       }
+      console.log('[zernio.send]',{conversationId,part:i+1,total:reply.chunks.length,status:res.status,accepted:true,characters:reply.chunks[i].length});
+      await res.body?.cancel();
     }
   },
 };

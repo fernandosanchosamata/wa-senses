@@ -29,7 +29,7 @@ export async function renderLeads(env: Env): Promise<string> {
   // (leídas de metadata) o bien el "Resumen" genérico + estado (re-etiquetado).
   const cols: Col[] = [
     { h: "Fecha", w: "94px", cell: (l) => `<span class="text-dim">${fmtDate(l.created_at, { timeZone: businessTimeZone(env) })}</span>` },
-    { h: "Nombre", w: "minmax(120px,1.1fr)", cell: (l) => `<span class="text-cream" style="display:flex;align-items:center;gap:7px"><i data-lucide="chevron-right" width="13" height="13" class="chev" style="flex:none;transition:transform .12s ease"></i>${esc(l.name) || "(sin nombre)"}</span>` },
+    { h: "Paciente / nombre", w: "minmax(120px,1.1fr)", cell: (l) => `<span class="text-cream" style="display:flex;align-items:center;gap:7px"><i data-lucide="chevron-right" width="13" height="13" class="chev" style="flex:none;transition:transform .12s ease"></i>${esc(l.name) || "Pendiente de completar"}</span>` },
     { h: "Contacto", w: "minmax(110px,1fr)", cell: (l) => `<span class="text-muted">${esc(l.contact) || "—"}</span>` },
   ];
   if (niche.columns.length) {
@@ -65,8 +65,9 @@ export async function renderLeads(env: Env): Promise<string> {
            </a>`
         : `<span class="text-dim" style="font-size:11.5px">Sin conversación ligada</span>`;
       // Detalle: todos los campos del nicho (metadata) + resumen IA + notas.
-      const metaRows = Object.entries(meta)
-        .map(([k, v]) => `<span class="text-muted" style="font-size:12px"><span class="text-dim">${esc(k)}:</span> ${esc(v)}</span>`)
+      const labels:Record<string,string>={patient_name:'Paciente',contact_name:'Persona de contacto',relationship:'Relación con el paciente',recipient:'Atención para',contact_confirmed:'Contacto confirmado',name:'Servicio',category:'Categoría',currency:'Moneda',priceMinor:'Precio (céntimos)',advanceMinor:'Adelanto (céntimos)',balanceMinor:'Saldo (céntimos)',terms:'Condiciones'};
+      const metaRows = Object.entries(meta).filter(([k])=>!['offerId','terms'].includes(k))
+        .map(([k, v]) => `<span class="text-muted" style="font-size:12px"><span class="text-dim">${esc(labels[k]??k)}:</span> ${esc(k==='contact_confirmed'?(v==='true'?'Sí':'Pendiente'):v)}</span>`)
         .join("");
       return `<div class="lead" style="border-top:1px solid var(--line)">
         <div class="leadrow" onclick="var d=this.parentNode.querySelector('.lead-detail');var open=d.style.display==='block';d.style.display=open?'none':'block';this.querySelector('.chev').style.transform=open?'rotate(0deg)':'rotate(90deg)'"
@@ -77,7 +78,7 @@ export async function renderLeads(env: Env): Promise<string> {
           <div style="max-width:760px;display:flex;flex-direction:column;gap:14px;padding-top:14px">
             ${metaRows ? `<div><div style="font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:6px">Datos</div><div style="display:flex;flex-wrap:wrap;gap:6px 18px">${metaRows}</div></div>` : ""}
             <div>
-              <div style="font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:6px">Resumen de la IA</div>
+              <div style="font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin-bottom:6px">${l.id.startsWith('quote:')?'Resumen comercial':'Resumen de la IA'}</div>
               <div class="text-cream" style="font-size:13px;line-height:1.55;white-space:pre-wrap">${esc(l.intent)}</div>
             </div>
             ${l.notes ? `<div>

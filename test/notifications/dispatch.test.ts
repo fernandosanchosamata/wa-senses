@@ -98,11 +98,12 @@ it("keeps human requests as tickets but suppresses external notices in commercia
   expect((await retryNotice(env,`support:${first.ticketId}`)).accepted).toBe(true);
 });
 
-it("reuses the commercial ticket if the model additionally calls a general handoff",async()=>{
+it("keeps routine commercial work out of tickets and records an explicit human request separately",async()=>{
   const fetch=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response(JSON.stringify({id:"commercial-mail"}),{status:200}));
   const first=await commercialHandoff(env,id,leadId);
   const next:any=await handoffHumanTool(env,()=>id).execute!({reason:"contratar",summary:"quiere asesor",category:"other"},{} as any);
-  expect(next.ticketId).toBe(first.ticketId);
+  expect(first.ticketId).toBeNull();
+  expect(next.ticketId).toBeTruthy();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await new TicketsRepo(db).listOpen()).toHaveLength(1);
 });

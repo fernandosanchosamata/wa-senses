@@ -4,6 +4,7 @@ export interface IncomingMessage {
   channel: ChannelId;
   channelUserId: string;
   displayName?: string;
+  senderPhone?: string;
   text?: string;
   audioUrl?: string;
   imageUrl?: string;

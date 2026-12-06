@@ -1,0 +1,165 @@
+{
+  "exportedAt": "2026-12-06T18:27:10.916Z",
+  "source": "senses_bot_db (produccion)",
+  "documents": [
+    {
+      "id": "c7706112-0875-487e-9229-28630f2ba87b",
+      "title": "Atención de menores",
+      "file": "conocimiento/menores.txt",
+      "updated_at": 1796575843464,
+      "sha256": "54663e89fbb8895f3a526d143067a107820132f9181ddaa94cfd20973bf09292"
+    },
+    {
+      "id": "b2cbe690-d196-478b-9605-7fae5c5d6f25",
+      "title": "Atención humana",
+      "file": "conocimiento/atencion-humana.txt",
+      "updated_at": 1796576984939,
+      "sha256": "e1479ee428b5ae439d6a3d7f45e79f807f09eec86ffa48c1b99a912671cbfb72"
+    },
+    {
+      "id": "18045154-ffd9-4db2-9844-5db9646114e7",
+      "title": "Evaluación",
+      "file": "conocimiento/evaluacion.txt",
+      "updated_at": 1796576426513,
+      "sha256": "4a1658141dc4c10ba04563b130d2ee6a0f97de87a44c6049d72bd2c4c9581560"
+    },
+    {
+      "id": "a5d5ff65-b992-491c-9f8f-954bc1f05186",
+      "title": "Informes y certificados",
+      "file": "conocimiento/informes-certificados.txt",
+      "updated_at": 1796576208633,
+      "sha256": "bc81c9cd6065a517832a5764beefc993990f22711421cf67e3ae7afd4655fc98"
+    },
+    {
+      "id": "b6c5a650-865e-418c-a697-d18ef8cdd3a4",
+      "title": "Intervención",
+      "file": "conocimiento/intervencion.txt",
+      "updated_at": 1796576083311,
+      "sha256": "648778c655f10132553ab71a1dddedd747e377021b865e458e7f08796546afcc"
+    },
+    {
+      "id": "246ca730-3103-4c32-b2a7-2ee7a9792fd6",
+      "title": "Lenguaje y comunicación",
+      "file": "conocimiento/lenguaje.txt",
+      "updated_at": 1796575946512,
+      "sha256": "afcf16c4d14c00d967dfa9189d34e15af12a384bfc8dd972659ac752f12d3edc"
+    },
+    {
+      "id": "c393eabb-8672-48d1-a6d6-180a005fc7c0",
+      "title": "Modalidades de atención",
+      "file": "conocimiento/modalidades.txt",
+      "updated_at": 1796575696114,
+      "sha256": "b34aec4a66c738e399f1081b7dc3d6b4c5d65f5f1acfc7772d7a6ae2b40192a2"
+    },
+    {
+      "id": "cfd02638-fede-48f1-a14b-55c274484ad3",
+      "title": "Orientación vocacional",
+      "file": "conocimiento/vocacional.txt",
+      "updated_at": 1796577430013,
+      "sha256": "202c1bd1bb0f0f937360278b6618407798d41c8df71733b23ad2de41a2385775"
+    },
+    {
+      "id": "dd4ffaa3-4a84-41b9-9cf1-9e0d575a77e1",
+      "title": "Pareja y familia",
+      "file": "conocimiento/pareja-familia.txt",
+      "updated_at": 1796578361709,
+      "sha256": "608d3ba87c134da40a03d5b8a6ad546d3f55cd014f123b1dd94c42a314aa545d"
+    },
+    {
+      "id": "1f823d2d-c7b7-40b5-9c3b-7421a45b97bf",
+      "title": "Primera consulta",
+      "file": "conocimiento/primera-consulta.txt",
+      "updated_at": 1796578222341,
+      "sha256": "7b599437a25007e42a6288bc866fef99296707dc96c63d3cf9b4cdeafd708498"
+    },
+    {
+      "id": "ca12a8db-ce14-4313-a835-c551248e86ed",
+      "title": "Profesionales y preferencias de atención",
+      "file": "conocimiento/profesionales.txt",
+      "updated_at": 1796576884331,
+      "sha256": "c8b78b352b45099611d25824810e910f7fde5929c8a0a4ded9b58f4ea0f947fe"
+    },
+    {
+      "id": "05847879-d75d-463a-b823-e6320dc58fdc",
+      "title": "Psicopedagogía",
+      "file": "conocimiento/psicopedagogia.txt",
+      "updated_at": 1796578096931,
+      "sha256": "fc427f87306b722e6223dbb97130e43890e3b6673dd96f059ad18a87d280f7a6"
+    },
+    {
+      "id": "c84c4f57-58a2-4750-8d57-39bea9bff275",
+      "title": "Reservas y pagos",
+      "file": "conocimiento/reservas.txt",
+      "updated_at": 1796577863023,
+      "sha256": "e915e052e37e6a5d39f8500b69d9dca47ec80e631aca70c19df7ca9e2a51e91b"
+    }
+  ],
+  "settings": [
+    {
+      "key": "bot_name",
+      "updated_at": 1796403438703,
+      "sha256": "9d55acb6ac4e4dc72a193d4f21ef66e6c21fa3ea3253d5dc3dfc9dfe4b657d85"
+    },
+    {
+      "key": "bot_paused",
+      "updated_at": 1796403459725,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "key": "buffer_seconds",
+      "updated_at": 1796403459725,
+      "sha256": "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d"
+    },
+    {
+      "key": "business_context",
+      "updated_at": 1796580045104,
+      "sha256": "d67e5c4fe43e673f3341eac234ec03efdaea8d7c63d2fb32d91df1008ad0ccf0"
+    },
+    {
+      "key": "business_name",
+      "updated_at": 1796403438703,
+      "sha256": "3efbdf59fde6576753081e42dacbaa62b50be29ccc2b56b62033ad0ab36b1c8d"
+    },
+    {
+      "key": "business_timezone",
+      "updated_at": 1796403438703,
+      "sha256": "d4914fc8e52f2b3b7f71adfca9943c1ad343a125b3ce027da336f7de29329520"
+    },
+    {
+      "key": "commercial_payment_instructions",
+      "updated_at": 1796580009194,
+      "sha256": "1f8fe4fcc012b65b4bf95e0962d5d6143a1be7ecc4588bd221731de936e3937d"
+    },
+    {
+      "key": "commercial_payment_recipient",
+      "updated_at": 1796580009194,
+      "sha256": "eec1dd6056c5d858aa66bcbce4ac78acf5563d5c170fed88b55a314185d26777"
+    },
+    {
+      "key": "custom_instructions",
+      "updated_at": 1796243140761,
+      "sha256": "ea02b8f13e98c9ede715cad934c6ea6e1497118325bde6716eb8566ac83554f2"
+    },
+    {
+      "key": "escalation_keywords",
+      "updated_at": 1796403622978,
+      "sha256": "12827d5ae418c513079ab145aaeee6a8491cad1ee22c734aff9e622c8651207f"
+    },
+    {
+      "key": "max_chunks",
+      "updated_at": 1796403459725,
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "key": "senses_safety_message",
+      "updated_at": 1796403689637,
+      "sha256": "9d3406fcf9ecb1f8c4efb258e12873738a1d6fa75aa8de9e0c7b44608f338949"
+    },
+    {
+      "key": "tone",
+      "updated_at": 1796403459725,
+      "sha256": "1163f652367f9b23cf35d507f0bb69378a665f9eb476fabb535dcbba2947445b"
+    }
+  ],
+  "manualPromptConfigured": false
+}
