@@ -1,6 +1,7 @@
 import type { ChannelAdapter, IncomingMessage, OutgoingReply } from "./shared";
 import type { Env } from "../env";
 import { egressFetch } from "../http/egress";
+import { requireOpenWhatsAppWindow } from '../commerce/window';
 
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -173,6 +174,7 @@ export const zernioAdapter: ChannelAdapter = {
       const delay = i === 0 ? 0 : reply.interChunkDelayMs ?? 1000;
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
 
+      await requireOpenWhatsAppWindow(env,reply.channel,reply.channelUserId);
       const payload: Record<string, any> = {
         message: reply.chunks[i],
         text: reply.chunks[i],

@@ -11,15 +11,21 @@ export function catalogReply(value:unknown):string|undefined {
   const rows=result.matches.map((offer,index)=>{
     const blockedPrice=['conflicting_sources','expired','price_missing'].includes(offer.block??'');
     const description=publicDescription(offer.description??'',offer.category??'');
-    return `${index+1}. ${offer.name}\n${description?`${description}\n`:''}${offer.sessions?`${offer.sessions} ${offer.sessions===1?'sesión':'sesiones'} · `:''}${offer.modality||'Modalidad pendiente de confirmar'}\n${result.humanPricing?'El call center revisará el precio y las opciones de continuidad para tu caso.':`Precio: ${!blockedPrice&&typeof offer.priceMinor==='number'?money(offer.priceMinor):'pendiente de confirmar'}.${!offer.block&&offer.audienceStatus!=='pending'&&typeof offer.advanceMinor==='number'?` Adelanto: ${money(offer.advanceMinor)}.`:''}`}${offer.audienceStatus==='pending'?' Público o edades aplicables pendientes de confirmar; esta opción aún no puede contratarse para tu solicitud.':''}${offer.ageMin!=null&&offer.ageMax!=null?` Edades: ${offer.ageMin} a ${offer.ageMax} años.`:''}${offer.block?' Faltan datos o validaciones para cotizar esta opción.':''}`;
+    return `${result.matches!.length>1?`${index+1}. `:''}${offer.name}\n${description?`${description}\n`:''}${offer.sessions?`${offer.sessions} ${offer.sessions===1?'sesión':'sesiones'} · `:''}${offer.modality||'Modalidad pendiente de confirmar'}\n${result.humanPricing?'El call center revisará el precio y las opciones de continuidad para tu caso.':`Precio: ${!blockedPrice&&typeof offer.priceMinor==='number'?money(offer.priceMinor):'pendiente de confirmar'}.${!offer.block&&offer.audienceStatus!=='pending'&&typeof offer.advanceMinor==='number'?` Adelanto: ${money(offer.advanceMinor)}.`:''}`}${offer.audienceStatus==='pending'?' Público o edades aplicables pendientes de confirmar; esta opción aún no puede contratarse para tu solicitud.':''}${offer.ageMin!=null&&offer.ageMax!=null?` Edades: ${offer.ageMin} a ${offer.ageMax} años.`:''}${offer.block?' Faltan datos o validaciones para cotizar esta opción.':''}`;
   });
   const sameService=new Set(result.matches.map(o=>o.name)).size===1;
   const body=rows.join('\n\n');
-  return publicCommercialText(`${sameService?'Información de '+result.matches[0].name:'Estos son los servicios con público confirmado'}:\n\n${body}${result.pendingCount?'\n\nHay otros servicios pendientes de confirmar; no los incluyo como opciones disponibles.':''}\n\n${result.humanPricing?'Puedes preguntarme más sobre los servicios. Tu contratación será revisada por el call center.':result.needsAge?(result.requestedAudience==='children'?'¿Qué edad tiene el niño o la niña? Así puedo filtrar las opciones por edad.':'¿Qué edad tiene la persona que recibirá la atención?'): '¿Sobre qué opción te gustaría saber más?'}`);
+  const single=result.matches.length===1?result.matches[0]:undefined;
+  const closing=single
+    ? !single.block&&single.audienceStatus!=='pending'&&typeof single.priceMinor==='number'&&typeof single.advanceMinor==='number'
+      ? '¿Tienes alguna duda sobre el servicio o deseas continuar con la contratación? 😊'
+      : '¿Qué te gustaría saber sobre este servicio?'
+    : '¿Sobre qué opción te gustaría saber más?';
+  return publicCommercialText(`${sameService?'Información de '+result.matches[0].name:'Estos son los servicios con público confirmado'}:\n\n${body}${result.pendingCount?'\n\nHay otros servicios pendientes de confirmar; no los incluyo como opciones disponibles.':''}\n\n${result.humanPricing?'Puedes preguntarme más sobre los servicios. Tu contratación será revisada por el call center.':result.needsAge?(result.requestedAudience==='children'?'¿Qué edad tiene el niño o la niña? Así puedo filtrar las opciones por edad.':'¿Qué edad tiene la persona que recibirá la atención?'):closing}`);
 }
 
 /** Render contractual amounts from tool data instead of free LLM arithmetic. */
-export function commercialToolReply(name:string,value:unknown):string|undefined {
+export function commercialToolReply(name:string,value:unknown,context?:{lowerPriceAlternative?:boolean}):string|undefined {
   if(!value||typeof value!=='object')return;
   const r=value as Record<string,unknown>;
   if(r.error==='participants_clarification_required')return typeof r.message==='string'&&r.message.trim()
@@ -29,18 +35,22 @@ export function commercialToolReply(name:string,value:unknown):string|undefined 
   if(r.error==='audience_pending')return 'Antes de cotizar, nuestro equipo debe confirmar el público y las edades atendidas por este servicio. No voy a solicitarte un pago mientras falte esa información.';
   if(r.error==='audience_excluded')return 'Esta opción no corresponde al público o la edad indicados. Podemos revisar otra opción del catálogo.';
   if(name==='submitPaymentReceipt'&&r.receiptId){
-    return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nUna vez validado, nos pondremos en contacto contigo tan pronto haya un psicólogo disponible para coordinar el día y la hora de tu cita. 🗓️ Si necesitamos aclarar algún dato, te escribiremos por aquí.\n\nTe enviaremos la confirmación de tu cita cuando el horario esté acordado y registrado. 😊';
+    if(Array.isArray(r.issues)&&r.issues.includes('recipient_mismatch'))return 'Gracias por enviar la captura 💙. El nombre del destinatario que se alcanza a leer no coincide con el titular configurado para el pago. Revisa que sea el comprobante correcto. Nuestro equipo deberá revisar esta diferencia; el pago y la cita aún no están confirmados. No realices otro pago para corregirlo sin consultar antes al equipo.';
+    return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nUna vez validado, nos pondremos en contacto contigo tan pronto haya un psicólogo disponible para coordinar el día y la hora de tu cita. 🗓️\n\nTe enviaremos la confirmación de tu cita cuando el horario esté acordado y registrado. 😊';
   }
   if(r.error==='payment_instructions_missing')return 'Todavía no tengo configurados los datos oficiales para el pago. Nuestro equipo debe confirmarlos antes de que puedas hacer el adelanto. No hay una cita confirmada.';
   if(r.error==='explicit_acceptance_required')return 'Para continuar necesito que confirmes el servicio y el costo de la propuesta presentada. Puedes responder «Sí, estoy de acuerdo» si deseas continuar.';
   if(r.error==='quote_not_available'||r.error==='quote_changed')return 'Necesito presentarte una propuesta actualizada antes de solicitar el adelanto. La anterior venció o sus datos cambiaron. ¿Qué servicio quieres revisar?';
   if(r.error)return 'Gracias por tu paciencia 💙. Necesitamos que nuestro equipo revise los datos para poder continuar. Por ahora, esta gestión sigue pendiente de confirmación. Si enviaste un comprobante, puedes consultarnos por aquí para confirmar que quedó recibido. 😊';
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {
-    return publicCommercialText(`${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ¿Estás de acuerdo con el servicio y el costo para que te comparta los datos de pago?`);
+    if(context?.lowerPriceAlternative){
+      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}.`);
+    }
+    return publicCommercialText(`${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ¿Tienes alguna duda? 😊`);
   }
   if(name==='acceptQuote'&&r.paymentId){
     if(r.status==='verified')return 'El adelanto figura verificado. El equipo de psicólogos coordina la atención; el pago por sí solo no confirma una cita.';
-    return `Te comparto las instrucciones oficiales para hacer el adelanto.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}\nTu solicitud de pago está pendiente de verificación por el equipo. El pago por sí solo no confirma la cita: nuestro equipo se pondrá en contacto contigo para coordinar el profesional y el horario.`;
+    return `Te comparto las instrucciones oficiales para hacer el adelanto.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}`;
   }
   if(name==='getPaymentStatus'&&r.status){
     if(r.coordination_status==='appointment_confirmed')return `La cita está registrada como confirmada${r.professional?` con ${r.professional}`:''}, el ${r.appointment_at} (${r.appointment_zone}).`;

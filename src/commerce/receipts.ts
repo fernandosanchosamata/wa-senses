@@ -4,6 +4,7 @@ import { Db } from '../db/client';
 import { downloadMedia } from '../media/download';
 import { unmaskTelegramToken } from '../telegramFiles';
 import { refreshCommercialSummary } from './lead-summary';
+import { SettingsRepo } from '../db/settings';
 
 export const receiptFields=z.object({
   imageIndex:z.number().int().min(0).max(3).default(0),
@@ -25,7 +26,7 @@ export async function saveReceipt(env:Env,conversationId:string,context:ReceiptC
   const prior=await db.first<Receipt>('SELECT * FROM payment_receipts WHERE message_id=? AND image_index=? AND conversation_id=?',[context.messageId,fields.imageIndex,conversationId]);
   // A deterministic receipt capture may precede model extraction. Allow later
   // enrichment of that same image without creating a second receipt or ticket.
-  if(prior&&(prior.amount_minor!==null||fields.amount===null&&fields.recipient===null&&fields.operation===null))return {receiptId:prior.id,status:prior.status,issues:[]};
+  if(prior&&(prior.amount_minor!==null||fields.amount===null&&fields.recipient===null&&fields.operation===null))return {receiptId:prior.id,status:prior.status,issues:JSON.parse(prior.issues||'[]')};
   const message=await db.first('SELECT id FROM messages WHERE id=? AND conversation_id=? AND role=\'user\'',[context.messageId,conversationId]);
   if(!message)return {error:'message_not_available'};
   const media=image.image instanceof URL?await downloadMedia(unmaskTelegramToken(image.image.href,env.TELEGRAM_BOT_TOKEN),env,5*1024*1024):{bytes:image.image,mediaType:image.mediaType??''};
@@ -35,6 +36,12 @@ export async function saveReceipt(env:Env,conversationId:string,context:ReceiptC
   const type=b[0]===137&&b[1]===80&&b[2]===78&&b[3]===71?'image/png':b[0]===255&&b[1]===216&&b[2]===255?'image/jpeg':String.fromCharCode(...b.slice(0,4))==='RIFF'&&String.fromCharCode(...b.slice(8,12))==='WEBP'?'image/webp':null;
   if(!type)return {error:'unsupported_receipt_image'};
   const amount=fields.amount===null?null:Math.round(fields.amount*100),issues:string[]=[];
+  const expected=(await new SettingsRepo(db).get('commercial_payment_recipient'))?.trim();
+  const tokens=(value:string):string[]=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z]{4,}/g)??[];
+  if(expected&&fields.recipient&&tokens(fields.recipient).length){
+    const visible=tokens(fields.recipient);
+    if(!tokens(expected).some(name=>visible.includes(name)))issues.push('recipient_mismatch');
+  }
   // Financial interpretation and validation belong exclusively to the human team.
   const payment=await db.first<{id:string;amount_minor:number}>("SELECT id,amount_minor FROM commercial_payments WHERE conversation_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1",[conversationId]);
   if(prior){

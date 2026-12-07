@@ -23,7 +23,7 @@ export function catalogQueryTool(env: Env, conversation?:()=>string|null) {
         if(policy){
           const groups=new Map<string,typeof candidates>();
           for(const offer of candidates){const group=groups.get(offer.name)??[];group.push(offer);groups.set(offer.name,group);}
-          candidates=[...groups.values()].map(group=>group.find(o=>o.category.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===policy.category)??group.find(o=>o.category.toLowerCase()==='senior')??group[0]);
+          candidates=[...groups.values()].map(group=>group.find(o=>o.category.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()===policy.category)??(policy.category==='junior'||policy.category==='master'?undefined:group.find(o=>o.category.toLowerCase()==='senior')??group[0])).filter((offer):offer is (typeof candidates)[number]=>!!offer);
         }
         const requested=audienceRequest(effective);
         const pendingCount=candidates.filter(o=>o.audienceStatus==='pending').length;

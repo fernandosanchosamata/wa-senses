@@ -54,7 +54,7 @@ La contratación de una primera sesión no obliga al usuario a adquirir posterio
 
 Ruta A: Usuario que desconoce qué servicio necesita.
 
-El asistente debe ofrecer una primera consulta de orientación psicológica, explicando su finalidad y facilitando su contratación.
+El asistente debe ofrecer una Consulta o sesión regular, explicando su finalidad y facilitando su contratación.
 
 Ruta B: Usuario que conoce el servicio que necesita.
 
@@ -106,7 +106,7 @@ La presentación y contratación posterior de paquetes de evaluación o terapia 
 
 SENSES Psicólogos brinda servicios relacionados con:
 
-- Primera consulta de orientación psicológica.
+- Consulta o sesión regular.
 - Evaluación psicológica integral.
 - Intervención y terapia psicológica.
 - Atención psicológica infantil y adolescente.

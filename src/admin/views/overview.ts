@@ -1,3 +1,4 @@
+import { conversationContact } from "./conversations";
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { layout } from "./layout";
@@ -79,10 +80,11 @@ export async function renderOverview(env: Env): Promise<string> {
     display_name: string | null;
     channel_user_id: string | null;
     channel: string;
+    metadata: string | null;
     last_message_at: number | null;
     last_msg: string | null;
   }>(
-    `SELECT c.id, c.display_name, c.channel_user_id, c.channel, c.last_message_at,
+    `SELECT c.id, c.display_name, c.channel_user_id, c.channel, c.metadata, c.last_message_at,
        (SELECT content FROM messages WHERE conversation_id = c.id ORDER BY created_at DESC LIMIT 1) as last_msg
      FROM conversations c ORDER BY c.last_message_at DESC LIMIT 5`,
   );
@@ -123,7 +125,7 @@ export async function renderOverview(env: Env): Promise<string> {
   const convRows =
     recentConvs
       .map((c) => {
-        const label = c.display_name ?? c.channel_user_id ?? "—";
+        const label = c.display_name || conversationContact(c) || "Sin nombre";
         const name = esc(label);
         const initials = initialsOf(label);
         const preview = esc((c.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60)) || "—";

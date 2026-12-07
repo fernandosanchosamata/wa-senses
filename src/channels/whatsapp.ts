@@ -14,6 +14,7 @@
 import type { ChannelAdapter, IncomingMessage, OutgoingReply } from "./shared";
 import type { Env } from "../env";
 import { egressFetch } from "../http/egress";
+import { requireOpenWhatsAppWindow } from '../commerce/window';
 
 const GRAPH_VERSION = "v21.0";
 const MEDIA_TTL_MS = 10 * 60 * 1000; // la URL firmada del proxy vive 10 min
@@ -193,6 +194,7 @@ export const whatsappAdapter: ChannelAdapter = {
     for (let i = 0; i < reply.chunks.length; i++) {
       const delay = i === 0 ? 0 : reply.interChunkDelayMs ?? 1000;
       if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      await requireOpenWhatsAppWindow(env,reply.channel,reply.channelUserId);
       const res = await egressFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

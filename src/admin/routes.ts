@@ -23,7 +23,7 @@ import { knowledgeForTurn } from "../llm/knowledge-context";
 import { loadIdentityEnv, planIdentitySave } from "../identity";
 import { checkOpenRouterModels } from "../llm/capabilities";
 import { formatLlmError } from "../llm/errorDetail";
-import {conversationWindow,appointmentDraft} from '../commerce/window';
+import {conversationWindow,appointmentDraft,isWhatsAppChannel,WHATSAPP_WINDOW_CLOSED} from '../commerce/window';
 import { loadLlmOverrides } from "../settings-loader";
 import { probeMessagesEndpoint } from "../http/egress";
 import type { Env } from "../env";
@@ -71,6 +71,7 @@ import { renderBusinessContext } from "../businessContext";
 import { DEFAULT_LOGO_DATA_URL } from "./brand";
 import { commerceAdmin } from "./commerce-routes";
 import { pipelineAdmin } from './pipeline-routes';
+import { getAgentStub } from '../agentStub';
 
 export const adminApp = new Hono<{ Bindings: Env }>();
 
@@ -121,6 +122,19 @@ adminApp.get("/upgrade", (c) => c.html(renderUpgrade(c.env)));
 
 // Root → default tab.
 adminApp.get("/", (c) => c.redirect("/admin/overview"));
+adminApp.post('/maintenance/test-reset-agents',async c=>{
+ const body=await c.req.json();
+ if(body.confirmation!=='RESET_SENSES_TESTS_20261206'||!['snapshot','reset'].includes(body.action))return c.json({error:'invalid request'},400);
+ const paused=await c.env.DB.prepare("SELECT value FROM settings WHERE key='bot_paused'").first<{value:string}>();
+ if(paused?.value!=='1')return c.json({error:'bot must be paused'},409);
+ const rows=await c.env.DB.prepare('SELECT channel,channel_user_id FROM conversations').all<{channel:string;channel_user_id:string}>();
+ const agents=[];
+ for(const row of rows.results){
+  const result=await getAgentStub(c.env,`${row.channel}:${row.channel_user_id}`).temporaryTestReset(body.action);
+  agents.push({channel:row.channel,channelUserId:row.channel_user_id,result});
+ }
+ return c.json({agents});
+});
 
 // Selector de proyectos (header): instancia actual + hermanas de PEER_BOTS.
 adminApp.get("/projects", (c) =>
@@ -661,7 +675,7 @@ adminApp.post("/conversations/:id/reply", async (c) => {
   const conv = await convs.getById(id);
   if (!conv) return c.html(`<span class="text-red-600">✗ Conversación no encontrada.</span>`);
 
-  if(conv.channel==='zernio'&&!(await conversationWindow(db,id)).open)return c.html('<span class="text-red-600">La ventana de 24 horas de WhatsApp está cerrada. El mensaje no se envió. Se requiere una plantilla aprobada para enviarlo desde el CRM.</span>');
+  if(isWhatsAppChannel(conv.channel)&&!(await conversationWindow(db,id)).open)return c.html(`<span class="text-red-600">${escapeHtml(WHATSAPP_WINDOW_CLOSED)} El mensaje no se envió.</span>`);
   const draftPaymentId=String(form?.get('draft_payment_id')??'');
   const draft=appointmentDraft(conv.metadata);
   if(draftPaymentId&&draft?.paymentId!==draftPaymentId)return c.html('<span class="text-red-600">El borrador cambió. Abre el mensaje preparado desde el pipeline.</span>');

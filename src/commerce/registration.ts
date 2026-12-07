@@ -1,4 +1,6 @@
 import { Db } from '../db/client';
+import { subjectIn } from './advice';
+import type { ConversationUnderstanding } from './understanding';
 import { isInformationQuestion } from '../contacts/collection';
 
 type Pending='recipient'|'patientName'|'patientSurname'|'contactName'|'contactSurname'|'relationship'|'contact'|'otherContact';
@@ -35,11 +37,17 @@ function namePart(raw:string):string|undefined {
  * Never reuse the sender's name as a third party's patient name.
  */
 async function declaredContactName(db:Db,conversationId:string):Promise<string|undefined>{
- const messages=await db.all<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 40",[conversationId]);
- for(const {content} of messages){
+ const messages=await db.all<{role:string;content:string}>("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 80",[conversationId]);
+ for(const [index,{role,content}] of messages.entries()){
+  if(role!=='user')continue;
   const explicit=content.trim().match(/^(?:me llamo|mi nombre es|mi nombre correcto es)\s+([\p{L}][\p{L} .'-]{1,99})(?:[,.!])?$/iu);
   const paired=content.trim().match(/^([\p{L}][\p{L} .'-]{1,99}),\s*(\+?[\d ()-]+)$/u);
-  const value=explicit?.[1]??(paired&&validPhone(paired[2])?paired[1]:undefined);
+  // A customer can answer the welcome's name request and ask a question together.
+  // Require that actual preceding request; never extract a name from arbitrary prose.
+  const previous=messages[index+1];
+  const askedName=previous?.role==='assistant'&&/\btu nombre\b/.test(normalize(previous.content));
+  const introduction=askedName?content.trim().match(/^([\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*){0,4})(?:\s*[,;.!¿?]|$)/u):null;
+  const value=explicit?.[1]??(paired&&validPhone(paired[2])?paired[1]:undefined)??introduction?.[1];
   if(value&&namePart(value))return namePart(value);
  }
 }
@@ -62,7 +70,7 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row?.metadata??'{}');}catch{/* Legacy metadata. */}
  const saved=metadata.commercialRegistration as Registration|undefined;
  let state:Registration=saved?.quoteId===q.id?{...saved}:{quoteId:q.id};
- if(state.done||state.declined)return;
+ if(state.done)return;
  // Restore only the patient/contact of this exact proposal, not another lead.
  const lead=await db.first<{name:string|null;metadata:string|null}>("SELECT name,metadata FROM leads WHERE id=? AND conversation_id=?",[`quote:${q.id}`,conversationId]);
  let leadData:Record<string,unknown>={};try{leadData=JSON.parse(lead?.metadata??'{}');}catch{}
@@ -70,9 +78,66 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  const contact=typeof leadData.contact_name==='string'?fullName(leadData.contact_name):undefined;
  if(!state.patientName&&patient)state.patientName=patient;
  if(!state.contactName&&contact)state.contactName=contact;
+ const storedUnderstanding=metadata.conversationUnderstanding as ConversationUnderstanding|undefined;
+ const latest=await db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
+ const understanding=storedUnderstanding?.messageId===latest?.id?storedUnderstanding:undefined;
+ const facts=understanding?.facts;
+ if(facts?.registrationDeferred&&facts.registrationDeferred.messageId===latest?.id){
+  state.declined=facts.registrationDeferred.value==='true';
+  if(state.declined){
+   await save(db,conversationId,state);
+   return 'De acuerdo 💙. Podemos resolver tus dudas y completar los datos más adelante.';
+  }
+ }
+ if(state.declined)return;
+ if(facts?.relationship?.value)state.relationship=facts.relationship.value;
+ if(facts?.contactPhone&&facts.contactPhone.messageId===latest?.id){
+  const phone=validPhone(facts.contactPhone.value);
+  if(phone){state.contact=phone;state.contactConfirmed=true;}
+ }
+ if(state.pending==='contact'&&understanding?.answeredField==='contact'&&facts?.contactConfirmed?.messageId===understanding.messageId){
+  if(facts.contactConfirmed.value==='true'){
+   state.contact=validPhone(metadata.senderPhone)??'WhatsApp de esta conversación';
+   state.contactConfirmed=true;
+  }else if(facts.contactConfirmed.value==='false')state.pending='otherContact';
+ }
+ const contactGiven=facts?.contactGivenName?.value;
+ const contactSurname=facts?.contactSurname?.value;
+ if(contactGiven&&namePart(contactGiven))state.contactGivenName=contactGiven;
+ if(contactGiven&&contactSurname)state.contactName=fullName(`${contactGiven} ${contactSurname}`)??state.contactName;
+ const patientGiven=facts?.patientGivenName?.value;
+ const patientSurname=facts?.patientSurname?.value;
+ if(patientGiven&&namePart(patientGiven))state.patientGivenName=patientGiven;
+ if(patientGiven&&patientSurname)state.patientName=fullName(`${patientGiven} ${patientSurname}`)??state.patientName;
+ // Reuse only an explicit self/third-party statement, never infer identity from age.
+ if(!state.recipient){
+  const subject=(metadata.commercialAdvice as {patientSubject?:string}|undefined)?.patientSubject;
+  if(subject)state.recipient=subject==='self'?'self':'other';
+ }
+ if(!state.recipient){
+  const recent=await db.all<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 30",[conversationId]);
+  for(const message of recent){const s=normalize(message.content);
+   const subject=subjectIn(s);
+   if(subject){state.recipient=subject==='self'?'self':'other';break;}
+   if(/\bpara mi (?:hijo|hija|pareja|madre|padre|mama|papa|hermano|hermana)\b/.test(s)){state.recipient='other';break;}
+   if(/\bpara mi\b/.test(s)&&! /\bpara mi \w+/.test(s.replace(/para mi (?:mismo|misma)/g,'para mi'))){state.recipient='self';break;}
+  }
+ }
+ if(!state.contactName&&!state.contactGivenName){
+  const declared=await declaredContactName(db,conversationId);
+  if(declared){const full=fullName(declared);if(full)state.contactName=full;else state.contactGivenName=declared;}
+ }
+ if(state.recipient==='self'){
+  if(!state.patientName&&state.contactName)state.patientName=state.contactName;
+  if(!state.patientGivenName&&state.contactGivenName)state.patientGivenName=state.contactGivenName;
+  if(state.patientName)state.contactName=state.patientName;
+ }
+ if(state.pending==='patientName'&&state.patientGivenName)state.pending='patientSurname';
+ if(state.pending==='contactName'&&state.contactGivenName)state.pending='contactSurname';
  const n=normalize(text.replace(/\[IMAGE_URL:[^\]]*\]/g,''));
- if(!start&&(isInformationQuestion(text)||/\b(muestrame|mostrar|catalogo|opciones|pague|comprobante|cancela|cancelar)\b/.test(n)))return;
- if(!start&&saved?.quoteId===q.id&&state.pending){
+ if(!start&&understanding&&(understanding.intent!=='answer'||!['identity','recipient','contact','relationship'].includes(understanding.answeredField)))return;
+ if(!start&&!understanding&&(isInformationQuestion(text)||/\b(muestrame|mostrar|catalogo|opciones|pague|comprobante|cancela|cancelar)\b/.test(n)))return;
+ if(!start&&!understanding&&saved?.quoteId===q.id&&state.pending){
   if(/\b(no quiero (?:dar|compartir|registrar)|no guardes|no autorizo|despues|mas tarde|luego)\b/.test(n)){
    state.declined=true;
    await save(db,conversationId,state);
@@ -113,33 +178,26 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
    }
   }
  }
- // Reuse only an explicit self/third-party statement, never infer identity from age.
- if(!state.recipient){
-  const recent=await db.all<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC LIMIT 30",[conversationId]);
-  for(const message of recent){const s=normalize(message.content);
-   if(/\bpara mi (?:hijo|hija|pareja|madre|padre|mama|papa|hermano|hermana)\b/.test(s)){state.recipient='other';break;}
-   if(/\bpara mi\b/.test(s)&&! /\bpara mi \w+/.test(s.replace(/para mi (?:mismo|misma)/g,'para mi'))){state.recipient='self';break;}
-  }
- }
- if(!state.contactName&&!state.contactGivenName){
-  const declared=await declaredContactName(db,conversationId);
-  if(declared){const full=fullName(declared);if(full)state.contactName=full;else state.contactGivenName=declared;}
- }
  if(state.recipient==='self'){
-  if(!state.patientName&&state.contactName)state.patientName=state.contactName;
-  if(!state.patientGivenName&&state.contactGivenName)state.patientGivenName=state.contactGivenName;
+  state.patientName??=state.contactName;
+  state.patientGivenName??=state.contactGivenName;
   if(state.patientName)state.contactName=state.patientName;
  }
  state.pending=!state.recipient?'recipient':!state.patientName?(state.patientGivenName?'patientSurname':'patientName'):!state.contactName?(state.contactGivenName?'contactSurname':'contactName'):state.recipient==='other'&&!state.relationship?'relationship':!state.contactConfirmed?(state.pending==='otherContact'?'otherContact':'contact'):undefined;
  if(!state.pending){state.done=true;}
  await save(db,conversationId,state);
- if(state.done)return '¡Gracias! 💙 Quedaron registrados los datos del paciente y el contacto para coordinar la atención. La revisión del pago y la confirmación de la cita continúan según su estado.';
+ if(state.done){
+  const payment=await db.first<{id:string;status:string}>('SELECT id,status FROM commercial_payments WHERE quote_id=? AND conversation_id=?',[q.id,conversationId]);
+  const receipt=payment?await db.first('SELECT id FROM payment_receipts WHERE payment_id=? AND conversation_id=? LIMIT 1',[payment.id,conversationId]):null;
+  if(payment?.status==='verified')return '¡Gracias! 💙 Tus datos quedaron completos. El equipo coordinará contigo la atención; la cita todavía requiere confirmar el horario.';
+  return receipt?'¡Gracias! 💙 Tus datos quedaron completos. El comprobante sigue pendiente de revisión por el equipo.':'¡Gracias! 💙 Tus datos quedaron completos. Cuando realices el adelanto, envía el comprobante por este chat para que el equipo lo revise.';
+ }
  const questions:Record<Pending,string>={
-  recipient:'Para completar la solicitud, ¿la atención es para ti o para otra persona? 😊',
+  recipient:`${state.contactGivenName||state.contactName?`${state.contactGivenName??state.contactName}, `:''}¿la atención es para ti o para otra persona? 😊`,
   patientName:'¿Cuál es el nombre y apellido de la persona que recibirá la atención? 😊',
-  patientSurname:`Ya indicaste ${state.patientGivenName}. ¿Cuál es ${state.recipient==='other'?'el apellido del paciente':'tu apellido'} para completar los datos? 😊 Puedes corregir el nombre diciendo «${state.recipient==='other'?'se llama':'me llamo'}…».`,
+  patientSurname:state.recipient==='other'?`¿Me compartes el apellido de ${state.patientGivenName} para completar sus datos? 😊`:`${state.patientGivenName}, ¿me compartes tu apellido para completar tus datos? 😊`,
   contactName:'¿Cuál es tu nombre y apellido como persona de contacto? 😊',
-  contactSurname:`Ya indicaste ${state.contactGivenName} como contacto. ¿Cuál es tu apellido? 😊 Puedes corregir el nombre diciendo «me llamo…».`,
+  contactSurname:`${state.contactGivenName}, ¿me compartes tu apellido para completar tus datos de contacto? 😊`,
   relationship:'¿Qué parentesco o relación tienes con el paciente?',
   contact:`¿Podemos contactarte por este mismo WhatsApp${validPhone(metadata.senderPhone)?` (${validPhone(metadata.senderPhone)})`:''} para coordinar la cita? 😊`,
   otherContact:'¿Qué número prefieres que utilicemos? Incluye el código de país, por favor.',

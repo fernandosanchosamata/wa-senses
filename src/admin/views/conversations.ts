@@ -5,8 +5,7 @@
 // mensajes, refrescado cada 5 s — y el composer para responder COMO HUMANO
 // desde el dashboard (sale por el adapter del canal y pausa el bot).
 //
-// El hilo muestra lo que el bot HIZO, no solo lo que dijo: cada tool call es
-// un chip, cada respuesta trae modelo + costo del turno.
+// Business messages and operational status; diagnostics remain stored internally.
 //
 // Truco de scroll: el contenedor de mensajes usa flex-col-reverse con los
 // mensajes en orden DESC, así el scroll queda pegado abajo aun cuando el
@@ -14,12 +13,12 @@
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { InsightsRepo } from "../../db/insights";
-import { costOfUsage, type ModelId } from "../../pricing";
+import { validPhone } from "../../commerce/registration";
 import { channelLabel } from "../../channels/labels";
 import { layout } from "./layout";
 import { fmtDateTime } from "../format";
 import { businessTimeZone } from "../../time/resolveDate";
-import {conversationWindow,windowLabel,appointmentDraft} from '../../commerce/window';
+import {conversationWindow,windowLabel,appointmentDraft,isWhatsAppChannel,WHATSAPP_WINDOW_CLOSED} from '../../commerce/window';
 
 const SENTIMENT_BADGE: Record<string, { txt: string }> = {
   positive: { txt: "🙂 Contento" },
@@ -62,38 +61,11 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 }
 
-function modelShort(modelId: string): string {
-  if (modelId.includes("haiku")) return "haiku";
-  if (modelId.includes("sonnet")) return "sonnet";
-  if (modelId.includes("opus")) return "opus";
-  return modelId.length > 14 ? `${modelId.slice(0, 14)}…` : modelId;
-}
-
-function turnCost(m: {
-  model_used: string | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cached_input_tokens: number | null;
-}): string {
-  if (!m.model_used) return "";
-  const cost = costOfUsage(m.model_used as ModelId, {
-    input: m.input_tokens ?? 0,
-    output: m.output_tokens ?? 0,
-    cached: m.cached_input_tokens ?? 0,
-  });
-  return `$${cost.toFixed(cost < 0.01 ? 4 : 2)}`;
-}
-
-/** Short human summary of a tool call's input for the chip. */
-function toolInputSummary(input: unknown): string {
-  if (input && typeof input === "object") {
-    const o = input as Record<string, unknown>;
-    const pick = o.query ?? o.reason ?? o.summary ?? o.name ?? o.intent;
-    if (typeof pick === "string") return pick;
-    const json = JSON.stringify(o);
-    return json.length > 42 ? `${json.slice(0, 42)}…` : json;
-  }
-  return String(input ?? "");
+/** Show customer contact instead of provider identifiers. */
+export function conversationContact(conv: {channel: string; channel_user_id?: string|null; metadata?: string|null}): string|undefined {
+  let phone: string|undefined;
+  try { phone=validPhone(JSON.parse(conv.metadata??'{}').senderPhone); } catch {}
+  return phone??(isWhatsAppChannel(conv.channel)&&conv.channel!=='zernio'?validPhone(conv.channel_user_id):undefined);
 }
 
 // Pill recipes (docs/design-system.md §3): text = border = the variant color.
@@ -190,9 +162,9 @@ export async function renderInboxList(env: Env, p: InboxParams): Promise<string>
         badges.push(`<span style="${smallPill(SENTIMENT_COLOR[r.ai_sentiment as string])}">${s.txt}</span>`);
       }
       const selected = r.id === p.selectedId;
-      const name = escapeHtml(r.display_name ?? r.channel_user_id ?? "—");
+      const name = escapeHtml(r.display_name || conversationContact(r) || "Sin nombre");
       const preview = escapeHtml((r.last_msg ?? "").replace(/\s+/g, " ").slice(0, 60));
-      const initials = initialsOf(r.display_name ?? r.channel_user_id ?? "?");
+      const initials = initialsOf(r.display_name || conversationContact(r) || "?");
       const chanColor = channelColor(r.channel);
 
       return `
@@ -230,7 +202,7 @@ export async function renderInboxList(env: Env, p: InboxParams): Promise<string>
  */
 function esTelefono(canal: string | null | undefined): boolean {
   const c = (canal ?? "").toLowerCase();
-  return c === "whatsapp" || c === "twilio" || c === "meta";
+  return c === "whatsapp" || c === "twilio" || c === "meta" || c === "zernio";
 }
 
 /** "51999888777" -> "+51 999 888 777": se lee, y se copia entero de un clic. */
@@ -269,7 +241,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
 
   const now = Date.now();
   const paused = conv.paused_until && conv.paused_until > now;
-  const whatsappWindow=conv.channel==='zernio'?await conversationWindow(db,convId,now):null;
+  const whatsappWindow=isWhatsAppChannel(conv.channel)?await conversationWindow(db,convId,now):null;
   const openTicket =
     (await db.first<{ n: number }>(
       "SELECT COUNT(*) as n FROM tickets WHERE conversation_id = ? AND status != 'resolved'",
@@ -323,7 +295,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
   const header = `
   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)">
     <span style="font-family:'Inter',sans-serif;font-weight:600;font-size:14px;color:var(--cream)">${escapeHtml(conv.display_name || "Sin nombre")}</span>
-    ${bloqueContacto(conv.channel, conv.channel_user_id)}
+    ${conversationContact(conv)?bloqueContacto(conv.channel, conversationContact(conv)!):''}
     <span style="${smallPill("var(--info)")}">${escapeHtml(channelLabel(conv.channel))}</span>
     ${statusPill}
     ${whatsappWindow?`<span style="${statusBadge(whatsappWindow.open&&whatsappWindow.remainingMs>2*60*60_000?'var(--info)':'var(--bad)')}">${escapeHtml(windowLabel(whatsappWindow))}</span>`:''}
@@ -340,21 +312,6 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
         day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
       });
 
-      // Tool chips (what the bot DID this turn) render above the bubble; in a
-      // reversed column that means AFTER it in the DOM.
-      let chips = "";
-      if (m.tool_calls) {
-        try {
-          const calls = JSON.parse(m.tool_calls) as { toolName: string; input?: unknown }[];
-          chips = calls
-            .map(
-              (tc) => `
-            <div style="align-self:flex-end;display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:var(--dim);border:1px dashed var(--linelit);border-radius:9999px;padding:3px 10px;margin-bottom:2px">→ <span style="color:var(--accent);font-weight:600">${escapeHtml(tc.toolName ?? "?")}</span> «${escapeHtml(toolInputSummary(tc.input))}»</div>`,
-            )
-            .join("");
-        } catch { /* legacy/malformed tool_calls JSON — skip chips */ }
-      }
-
       if (m.role === "user") {
         return `
         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:78%">
@@ -364,16 +321,12 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
       }
 
       const isOwner = m.role === "owner";
-      const cost = turnCost(m);
-      const meta = isOwner
-        ? `Tú · ${time}`
-        : [m.model_used ? modelShort(m.model_used) : null, cost || null, time].filter(Boolean).join(" · ");
+      const meta = `${isOwner ? "Tú" : "Asistente"} · ${time}`;
       const bubbleBg = isOwner
         ? "background:rgba(245,166,35,.1);border:1px solid rgba(245,166,35,.4);border-radius:14px 14px 4px 14px"
         : "background:#eaf7ee;border:1px solid #a3e6b1;border-radius:14px 14px 4px 14px";
       return `
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:78%;margin-left:auto">
-        ${chips}
         <div style="${bubbleBg};padding:9px 13px;font-size:12.5px;line-height:1.5;white-space:pre-wrap;color:var(--cream)">${escapeHtml(m.content)}</div>
         <span style="font-size:9.5px;color:var(--dim)">${meta}</span>
       </div>`;
@@ -381,6 +334,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
     .join("");
 
   return `
+  ${whatsappWindow?`<span id="wa-window-state" hidden data-conversation-id="${escapeHtml(convId)}" data-expires="${whatsappWindow.expiresAt??0}"></span>`:''}
   ${header}
   <div id="msgscroll" style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column-reverse;gap:12px;padding:16px;background:var(--bg)">
     ${bubbles || `<div style="text-align:center;font-size:12.5px;color:var(--dim);padding:32px 0">Sin mensajes.</div>`}
@@ -389,7 +343,7 @@ export async function renderThreadLive(env: Env, convId: string): Promise<string
 
 // --- Composer (static per selection — NOT inside the polled fragment) ---------
 
-function renderComposer(convId: string,draftText='',draftPaymentId=''): string {
+function renderComposer(convId: string,draftText='',draftPaymentId='',wa:Awaited<ReturnType<typeof conversationWindow>>|null=null): string {
   const id = encodeURIComponent(convId);
   return `
   <div style="border-top:1px solid var(--line);background:var(--panel);padding:12px;display:flex;flex-direction:column;gap:8px">
@@ -397,6 +351,7 @@ function renderComposer(convId: string,draftText='',draftPaymentId=''): string {
     <form hx-post="/admin/conversations/${id}/reply" hx-target="#send-status" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]"
           hx-on::after-request="if(event.detail.xhr.getResponseHeader('X-Sent')==='1'){this.reset();this.querySelector('[name=text]').value='';this.querySelector('[name=text]').defaultValue='';this.querySelector('[name=draft_payment_id]').value=''}"
           style="display:flex;align-items:flex-end;gap:9px">
+      <fieldset id="reply-controls" ${wa&&!wa.open?'disabled':''} style="display:flex;align-items:flex-end;gap:9px;flex:1;min-width:0;border:0;padding:0;margin:0">
       <input type="hidden" name="draft_payment_id" value="${escapeHtml(draftPaymentId)}">
       <textarea name="text" id="reply-text" rows="2" required
                 aria-label="Mensaje al cliente. Enter para enviar; Shift+Enter para una nueva línea."
@@ -404,16 +359,19 @@ function renderComposer(convId: string,draftText='',draftPaymentId=''): string {
                 placeholder="Responde como humano — se envía por el canal del cliente y el bot se pausa…"
                 style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:8px;color:var(--cream);padding:10px 12px;font-size:12.5px;resize:none;outline:none">${escapeHtml(draftText)}</textarea>
       <button type="button" hx-post="/admin/conversations/${id}/suggest" hx-target="#suggestion-box" hx-swap="innerHTML"
-              class="chip" style="background:var(--panel2);border:1px solid var(--linelit);border-radius:8px;color:var(--accent-2);padding:11px 13px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px" title="El co-pilot sugiere una respuesta">
+              class="chip" style="background:var(--panel2);border:1px solid var(--linelit);border-radius:8px;color:var(--accent-2);padding:11px 13px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px" title="El asistente sugiere una respuesta">
         <i data-lucide="sparkles" width="13" height="13"></i> Sugerir
       </button>
       <button type="submit" class="bigbtn" style="background:var(--accent);border:1px solid var(--accent);border-radius:8px;color:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,0.04);padding:11px 18px;font-size:12.5px;font-weight:700;font-family:'Inter',sans-serif;cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px">
         Enviar <i data-lucide="send" width="14" height="14"></i>
       </button>
+      </fieldset>
     </form>
+    <div id="reply-window-warning" role="status" style="font-size:12px;color:var(--bad)" ${!wa||wa.open?'hidden':''}>${escapeHtml(WHATSAPP_WINDOW_CLOSED)}</div>
     <div style="font-size:11px;color:var(--dim)">Enter para enviar · Shift+Enter para una nueva línea</div>
     <div id="send-status" style="font-size:11px;min-height:1rem;color:var(--muted)"></div>
-  </div>`;
+  </div>
+  ${wa?`<script>(function(){var controls=document.getElementById('reply-controls'),warning=document.getElementById('reply-window-warning');var expected=${JSON.stringify(convId)},expires=${wa.expiresAt??0},offset=${Date.now()}-Date.now();function update(){if(!controls.isConnected){clearInterval(timer);return}var current=document.getElementById('wa-window-state');if(current&&current.dataset.conversationId===expected)expires=Number(current.dataset.expires)||0;var closed=expires<=Date.now()+offset;controls.disabled=closed;controls.style.opacity=closed?'0.55':'1';warning.hidden=!closed}var timer=setInterval(update,1000);update()})();</script>`:''}`;
 }
 
 /** Fragment returned by /suggest — suggestion + a "use it" button that fills the textarea. */
@@ -421,7 +379,7 @@ export function renderSuggestionBox(text: string): string {
   return `
   <div style="border:1px solid var(--accent-2);border-radius:10px;background:rgba(245,166,35,.08);padding:10px 12px;font-size:12.5px;display:flex;align-items:flex-start;gap:10px">
     <div style="flex:1">
-      <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-2);margin-bottom:3px">✦ Sugerencia del co-pilot</div>
+      <div style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent-2);margin-bottom:3px">✦ Sugerencia del asistente</div>
       <div class="sugg-text" style="white-space:pre-wrap;color:var(--cream)">${escapeHtml(text)}</div>
     </div>
     <button type="button"
@@ -470,7 +428,8 @@ export async function renderInbox(env: Env, p: InboxParams): Promise<string> {
   let rightPane: string;
   if (p.selectedId) {
     const thread = await renderThreadLive(env, p.selectedId);
-    const saved=await new Db(env.DB).first<{metadata:string|null}>('SELECT metadata FROM conversations WHERE id=?',[p.selectedId]);
+    const saved=await new Db(env.DB).first<{metadata:string|null;channel:string}>('SELECT metadata,channel FROM conversations WHERE id=?',[p.selectedId]);
+    const wa=saved&&isWhatsAppChannel(saved.channel)?await conversationWindow(new Db(env.DB),p.selectedId):null;
     const draft=appointmentDraft(saved?.metadata);
     const prepared=p.draftPaymentId&&draft?.paymentId===p.draftPaymentId&&!draft.sentAt?draft:null;
     rightPane = `
@@ -479,7 +438,7 @@ export async function renderInbox(env: Env, p: InboxParams): Promise<string> {
            hx-trigger="every 5s[window.puedeRefrescar('msgscroll')]" hx-swap="innerHTML">
         ${thread}
       </div>
-      ${renderComposer(p.selectedId,prepared?.text,prepared?.paymentId)}`;
+      ${renderComposer(p.selectedId,prepared?.text,prepared?.paymentId,wa)}`;
   } else {
     rightPane = `
       <div class="flex-1 flex items-center justify-center" style="font-size:12.5px;color:var(--dim);background:var(--bg)">

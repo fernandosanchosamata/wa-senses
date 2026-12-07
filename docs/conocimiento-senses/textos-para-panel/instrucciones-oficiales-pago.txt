@@ -14,18 +14,6 @@ Titular: RAZÓN SOCIAL SENSES PSICÓLOGOS
 Moneda: soles (PEN)
 Cuenta: 0200392494
 CCI: 001107780200392494
-
-Antes de pagar, verifica que el destinatario coincida con
-el titular indicado.
-
-Después, envía por este chat una captura donde se vean:
-- Monto pagado.
-- Nombre o parte del nombre del destinatario.
-- Fecha y hora.
-- Número de operación.
-- Medio utilizado: Yape, Plin o banco.
-
-Guardaremos el comprobante para revisión del equipo.
-Si algún dato no es legible, te pediremos aclararlo.
+Después, envía por este chat una captura
 
 Tras revisar el pago, el equipo coordinará contigo el profesional, la fecha y la hora.

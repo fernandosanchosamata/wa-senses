@@ -1,13 +1,13 @@
 {
-  "exportedAt": "2026-12-06T18:27:10.916Z",
+  "exportedAt": "2026-12-07T20:48:30.671Z",
   "source": "senses_bot_db (produccion)",
   "documents": [
     {
       "id": "c7706112-0875-487e-9229-28630f2ba87b",
       "title": "Atención de menores",
       "file": "conocimiento/menores.txt",
-      "updated_at": 1796575843464,
-      "sha256": "54663e89fbb8895f3a526d143067a107820132f9181ddaa94cfd20973bf09292"
+      "updated_at": 1796676448665,
+      "sha256": "9e4ac329ee65436f14d3893adf936d12460029168a8d1623812cc57941858136"
     },
     {
       "id": "b2cbe690-d196-478b-9605-7fae5c5d6f25",
@@ -20,8 +20,8 @@
       "id": "18045154-ffd9-4db2-9844-5db9646114e7",
       "title": "Evaluación",
       "file": "conocimiento/evaluacion.txt",
-      "updated_at": 1796576426513,
-      "sha256": "4a1658141dc4c10ba04563b130d2ee6a0f97de87a44c6049d72bd2c4c9581560"
+      "updated_at": 1796676437056,
+      "sha256": "b36bff13f6a766f1e97660ba9b3372fefa62f86414d9ebd3188d913b2614d115"
     },
     {
       "id": "a5d5ff65-b992-491c-9f8f-954bc1f05186",
@@ -41,8 +41,8 @@
       "id": "246ca730-3103-4c32-b2a7-2ee7a9792fd6",
       "title": "Lenguaje y comunicación",
       "file": "conocimiento/lenguaje.txt",
-      "updated_at": 1796575946512,
-      "sha256": "afcf16c4d14c00d967dfa9189d34e15af12a384bfc8dd972659ac752f12d3edc"
+      "updated_at": 1796676443226,
+      "sha256": "ed5203e61d4160c9bf5ccd116da61c2c93d426ae64ed916310c95574ddee7774"
     },
     {
       "id": "c393eabb-8672-48d1-a6d6-180a005fc7c0",
@@ -69,8 +69,8 @@
       "id": "1f823d2d-c7b7-40b5-9c3b-7421a45b97bf",
       "title": "Primera consulta",
       "file": "conocimiento/primera-consulta.txt",
-      "updated_at": 1796578222341,
-      "sha256": "7b599437a25007e42a6288bc866fef99296707dc96c63d3cf9b4cdeafd708498"
+      "updated_at": 1796676454651,
+      "sha256": "5904eab2045332a9bb8c99972a3811fb1421ee50bc3eb2f92b647981579f5ba8"
     },
     {
       "id": "ca12a8db-ce14-4313-a835-c551248e86ed",
@@ -83,8 +83,8 @@
       "id": "05847879-d75d-463a-b823-e6320dc58fdc",
       "title": "Psicopedagogía",
       "file": "conocimiento/psicopedagogia.txt",
-      "updated_at": 1796578096931,
-      "sha256": "fc427f87306b722e6223dbb97130e43890e3b6673dd96f059ad18a87d280f7a6"
+      "updated_at": 1796676460274,
+      "sha256": "b4c8da4be210839d190ea013df36236231dcd104e40fe676d7501b843b66a27b"
     },
     {
       "id": "c84c4f57-58a2-4750-8d57-39bea9bff275",
@@ -112,8 +112,8 @@
     },
     {
       "key": "business_context",
-      "updated_at": 1796580045104,
-      "sha256": "d67e5c4fe43e673f3341eac234ec03efdaea8d7c63d2fb32d91df1008ad0ccf0"
+      "updated_at": 1796676466548,
+      "sha256": "cda9fbd977de15d9ea1ae931872d129d8dad28afe59e674f8b67ce1966a59534"
     },
     {
       "key": "business_name",
@@ -127,18 +127,18 @@
     },
     {
       "key": "commercial_payment_instructions",
-      "updated_at": 1796580009194,
-      "sha256": "1f8fe4fcc012b65b4bf95e0962d5d6143a1be7ecc4588bd221731de936e3937d"
+      "updated_at": 1796589869241,
+      "sha256": "a1f844676d677dc83bcd74b2adab2c0fd88a0a725907c38f8e3b1d515ca347b7"
     },
     {
       "key": "commercial_payment_recipient",
-      "updated_at": 1796580009194,
+      "updated_at": 1796589869241,
       "sha256": "eec1dd6056c5d858aa66bcbce4ac78acf5563d5c170fed88b55a314185d26777"
     },
     {
       "key": "custom_instructions",
-      "updated_at": 1796243140761,
-      "sha256": "ea02b8f13e98c9ede715cad934c6ea6e1497118325bde6716eb8566ac83554f2"
+      "updated_at": 1796676219019,
+      "sha256": "482262a5a30d69d2bcfe8dce2aecf0b19e5dc944952f07287fb29a3a9e60acfb"
     },
     {
       "key": "escalation_keywords",

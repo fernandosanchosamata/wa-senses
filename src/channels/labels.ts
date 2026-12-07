@@ -13,7 +13,7 @@ export const CHANNEL_LABELS: Record<string, string> = {
   instagram: "Instagram",
   messenger: "Messenger",
   manychat: "ManyChat",
-  zernio: "WhatsApp (Zernio)",
+  zernio: "WhatsApp",
 };
 
 export function channelLabel(channel: string | null | undefined): string {

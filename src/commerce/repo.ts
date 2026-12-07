@@ -3,7 +3,8 @@ import type { Env } from '../env';
 import { SettingsRepo } from '../db/settings';
 import { audienceRequest, audienceStatus, type AudienceFields } from './audience';
 import { loadCatalogContext } from './catalog-context';
-import { isExplicitAcceptance } from './acceptance';
+import { isExplicitAcceptance, contextualPaymentRequest } from './acceptance';
+import type { ConversationUnderstanding } from './understanding';
 import { advice,adviceAudience,quoteAdvice,regular,normalize } from './advice';
 import { publicDescription } from './public-offers';
 import { refreshCommercialSummary } from './lead-summary';
@@ -61,10 +62,10 @@ export class CommerceRepo {
     // Keep equally relevant categories together; do not mix weaker keyword hits
     // into a specific request (e.g. psychological evaluation versus certificates).
     const best = ranked[0]?.score;
-    return ranked.filter(entry=>entry.score===best&&(regular(entry.o)&&['senior','master'].includes(normalize(entry.o.category))&&entry.o.age_min==null&&entry.o.age_max==null?audienceStatus(entry.o,{audience:requested.audience}):audienceStatus(entry.o,requested))!=='excluded').map(({o}) => ({
+    return ranked.filter(entry=>entry.score===best&&(regular(entry.o)&&entry.o.age_min==null&&entry.o.age_max==null?audienceStatus(entry.o,{audience:requested.audience}):audienceStatus(entry.o,requested))!=='excluded').map(({o}) => ({
       id:o.id,name:o.name,category:o.category,description:o.description,modality:o.modality,
       sessions:o.sessions,includesReport:!!o.includes_report,
-      audiences:o.audiences??'',ageMin:o.age_min??null,ageMax:o.age_max??null,categoryDescription:o.category_description??'',audienceStatus:regular(o)&&['senior','master'].includes(normalize(o.category))&&o.age_min==null&&o.age_max==null?audienceStatus(o,{audience:requested.audience}):audienceStatus(o,requested),
+      audiences:o.audiences??'',ageMin:o.age_min??null,ageMax:o.age_max??null,categoryDescription:o.category_description??'',audienceStatus:regular(o)&&o.age_min==null&&o.age_max==null?audienceStatus(o,{audience:requested.audience}):audienceStatus(o,requested),
       currency:'PEN',priceMinor:o.conflict || o.valid_until !== null && o.valid_until <= Date.now() ? null : o.price_minor,
       price:o.conflict || o.valid_until !== null && o.valid_until <= Date.now() || o.price_minor===null ? null : money(o.price_minor),
       advanceMinor:o.advance_minor,block:economicBlock(o),
@@ -112,19 +113,32 @@ export class CommerceRepo {
       return {paymentId:existing.id,status:existing.status,amountMinor:existing.amount_minor,instructions};
     }
     const last = await this.db.first<{id:string;content:string;created_at:number}>("SELECT id,content,created_at FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
-    const presented = await this.db.all<{content:string;tool_calls:string|null}>("SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? AND created_at<? ORDER BY created_at DESC,id DESC LIMIT 10",[conversationId,q.created_at,last?.created_at ?? 0]);
+    const context=await this.db.first<{value:string|null}>("SELECT json_extract(metadata,'$.conversationUnderstanding') value FROM conversations WHERE id=?",[conversationId]);
+    let understanding:ConversationUnderstanding|undefined;
+    try{understanding=JSON.parse(context?.value??'null')??undefined;}catch{}
+    const currentUnderstanding=understanding?.messageId===last?.id?understanding:undefined;
+    const contextualRequest=!!last&&contextualPaymentRequest(currentUnderstanding,last.id,q.id);
+    const presented = await this.db.all<{content:string;tool_calls:string|null}>("SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? AND created_at<? ORDER BY created_at DESC,id DESC",[conversationId,q.created_at,last?.created_at ?? 0]);
     // A "yes" after a different question (e.g. Junior information or package scope)
     // must never accept a previously presented Senior proposal.
-    const presentation = presented[0]?.content ?? '';
+    // A contextual payment request may follow a service question. The original
+    // quote must still have been presented, and must remain the latest proposal.
+    const latestQuote=await this.db.first<{id:string}>('SELECT id FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',[conversationId]);
+    const eligiblePresentations=contextualRequest?presented:presented.slice(0,1);
+    const presentedQuote=eligiblePresentations.find(message=>{
+      try{return JSON.parse(message.tool_calls??'[]').some((call:{toolName:string;quoteId?:string;input?:{offerId?:string}})=>call.toolName==='quoteService'&&(call.quoteId===q.id||(!call.quoteId&&call.input?.offerId===q.offer_id)));}catch{return false;}
+    });
+    const presentation = presentedQuote?.content ?? '';
     const snap = JSON.parse(q.snapshot) as {name:string;category:string;priceMinor:number;advanceMinor:number};
     const numbers = presentation.match(/\d+(?:[.,]\d{1,2})?/g)?.map(v => Math.round(Number(v.replace(',','.'))*100)) ?? [];
     // Acceptance must follow a real assistant message presenting the economics,
     // not a model-supplied boolean or the same user turn that requested a quote.
     const normalized=(s:string)=>s.replace(/\s+/g,' ').trim().toLowerCase();
     let presentedCalls:Array<{toolName:string;quoteId?:string;input?:{offerId?:string}}>=[];
-    try{presentedCalls=JSON.parse(presented[0]?.tool_calls??'[]');}catch{}
+    try{presentedCalls=JSON.parse(presentedQuote?.tool_calls??'[]');}catch{}
     const sameOffer=presentedCalls.some(c=>c.toolName==='quoteService'&&(c.quoteId===q.id||(!c.quoteId&&c.input?.offerId===q.offer_id)));
-    if (!last || last.created_at <= q.created_at || !isExplicitAcceptance(last.content) || !sameOffer || !numbers.includes(snap.priceMinor) || !numbers.includes(snap.advanceMinor) || !numbers.includes(snap.priceMinor-snap.advanceMinor) || !normalized(presentation).includes(normalized(snap.name))) return {error:'explicit_acceptance_required',message:'Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.'};
+    const accepts=contextualRequest||(!currentUnderstanding&&!!last&&isExplicitAcceptance(last.content));
+    if (!last || latestQuote?.id!==q.id || last.created_at <= q.created_at || !accepts || !sameOffer || !numbers.includes(snap.priceMinor) || !numbers.includes(snap.advanceMinor) || !numbers.includes(snap.priceMinor-snap.advanceMinor) || !normalized(presentation).includes(normalized(snap.name))) return {error:'explicit_acceptance_required',message:'Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.'};
     const instructions = (await new SettingsRepo(this.db).get('commercial_payment_instructions'))?.trim();
     if (!instructions) return {error:'payment_instructions_missing'};
     const id = crypto.randomUUID(), now = Date.now();
