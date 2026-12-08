@@ -4,7 +4,7 @@ import { Db } from '../db/client';
 import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
-import { saveAdvice, type Advice } from './advice';
+import { saveAdvice, isConcreteQuestion, validPriceConcernFact, type Advice } from './advice';
 
 const factFields = z.enum(['patientSubject', 'visit', 'contactGivenName', 'contactSurname',
   'patientGivenName', 'patientSurname', 'priceConcern', 'specializationRequested', 'unsure', 'contactConfirmed', 'relationship', 'contactPhone', 'registrationDeferred', 'declined', 'age', 'audience']);
@@ -133,6 +133,12 @@ export async function understandConversation(
           rows.findIndex(row => row.id === existing.messageId) > rows.findIndex(row => row.id === fact.messageId)) continue;
       facts[fact.field] = fact;
     }
+    // Structural validation is not semantic evidence: an "explicit" price
+    // concern must be backed by the customer's own words. This blocks an
+    // ambiguous "si" from unlocking the lower-price alternative.
+    if (facts.priceConcern && !validPriceConcernFact(facts.priceConcern.value, facts.priceConcern.evidence)) {
+      delete facts.priceConcern;
+    }
     // A clear yes/no to our own single-recipient question has a reliable
     // meaning even when the model omits the corresponding fact.
     const previousMessage=rows.at(-2);
@@ -186,6 +192,10 @@ export async function understandConversation(
       result.object.clarification='¿Deseas continuar con la última opción que te presenté o prefieres revisar la anterior?';
     }
     if(!validAction||!validTarget)action.kind='none';
+    // `ask_doubt` is for an unspecific "I have a doubt". A concrete question
+    // already contains what the customer wants to know and must be answered,
+    // not answered with another question.
+    if(action.kind==='ask_doubt'&&isConcreteQuestion(latest.content))action.kind='none';
     if(action.kind==='confirm_package'&&action.targetId)state.understoodOfferId=action.targetId;
     state.evidenceMessageId=latest.id;
     const understanding: ConversationUnderstanding = { ...result.object, facts, action, messageId: latest.id };

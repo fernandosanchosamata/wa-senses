@@ -14,9 +14,13 @@ import { commercialToolReply } from '../../src/commerce/replies';
 import { catalogReply } from '../../src/commerce/replies';
 import { catalogRequest } from '../../src/commerce/catalog-request';
 import { selectedOffer } from '../../src/commerce/selection';
+import { saveAdvice } from '../../src/commerce/advice';
 
 let mf:Awaited<ReturnType<typeof createTestMiniflare>>,env:Env,repo:CommerceRepo,conv:string;
-const offer:Omit<Offer,'updated_at'>={id:'test',name:'Consulta regular',category:'Junior',description:'Consulta individual',modality:'Presencial',sessions:1,includes_report:0,price_minor:8000,advance_minor:2000,terms:'La fecha se confirma por coordinación humana.',source:'Test',active:1,conflict:0,valid_until:null,audiences:'children,adolescents,adults'};
+// The SENSES primary offer is internal category Senior; customers only see
+// "Consulta o sesión regular". The fixture must reflect that, otherwise every
+// quote hits the first-consultation policy instead of the behaviour under test.
+const offer:Omit<Offer,'updated_at'>={id:'test',name:'Consulta o sesión regular',category:'Senior',description:'Consulta individual',modality:'Presencial',sessions:1,includes_report:0,price_minor:8000,advance_minor:2000,terms:'La fecha se confirma por coordinación humana.',source:'Test',active:1,conflict:0,valid_until:null,audiences:'children,adolescents,adults'};
 const auth={Authorization:'Basic '+Buffer.from('admin:secret123').toString('base64')};
 beforeAll(async()=>{mf=await createTestMiniflare();env={DB:await mf.getD1Database('DB'),BOT_NAME:'Asistente',BUSINESS_NAME:'Senses',BOT_TIER:'pro',BOT_LANGUAGE:'es',BUFFER_SECONDS:'8',DASHBOARD_PASSWORD:'secret123',KB:{deleteByIds:vi.fn(),upsert:vi.fn()},AI:{run:vi.fn(async()=>({data:[[0.1]]}))}} as unknown as Env;repo=new CommerceRepo(env);});
 afterAll(async()=>{await mf.dispose();});
@@ -25,17 +29,37 @@ beforeEach(async()=>{
   conv=(await new ConversationsRepo(repo.db).getOrCreate('zernio','51900000000','Test')).id;
   await repo.save(offer);
 });
+// The commercial lifecycle tests start after the deterministic first-attention
+// sequence already recorded that this is a new patient. Quoting without that
+// state is a policy block (`visit_required`), not the branch these tests check.
+async function seedAdvice(state:Record<string,unknown>={}){
+  await saveAdvice(repo.db,conv,{visit:'new',patientSubject:'self',...state});
+}
+// Verification is a human step: Caja must have a captured receipt and have
+// started its review in the pipeline before confirming the payment.
+async function attachReview(paymentId:string,actor='Caja Test'){
+  const receiptId=crypto.randomUUID();
+  await repo.db.run(
+    "INSERT INTO payment_receipts(id,conversation_id,message_id,image_index,payment_id,media_type,byte_size,issues,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+    [receiptId,conv,`receipt-${receiptId}`,0,paymentId,'image/png',8,'[]','pending_review',Date.now()],
+  );
+  await repo.db.run('INSERT INTO commercial_receipt_reviews(receipt_id,actor,started_at) VALUES(?,?,?)',[receiptId,actor,Date.now()]);
+}
 async function acceptedRequest(){
+  await seedAdvice();
   const q=await repo.quote(conv,'test');expect(q).toHaveProperty('quoteId');
   const row=(await repo.db.first<{created_at:number}>('SELECT created_at FROM commercial_quotes WHERE id=?',[(q as any).quoteId]))!;
   const messages=new MessagesRepo(repo.db);
-  await messages.append(conv,'assistant',`${offer.name}, ${offer.category}. Total S/80.00, adelanto S/20.00, saldo S/60.00. ${offer.terms}`,{createdAt:row.created_at+100});
+  // The presentation must carry the structured quoteService evidence and the
+  // exact amounts; a free-text offer is not enough to accept.
+  await messages.append(conv,'assistant',`${offer.name} (presencial) cuesta S/ 80.00. Puedes dar un adelanto de S/ 20.00 y quedaría un saldo de S/ 60.00.`,{createdAt:row.created_at+100,toolCalls:[{toolName:'quoteService',quoteId:(q as any).quoteId,status:'presented'}]});
   await messages.append(conv,'user','Sí',{createdAt:row.created_at+200});
   await new SettingsRepo(repo.db).set('commercial_payment_instructions','Transferencia a destinatario verificado de prueba');
   return {q,p:await repo.accept(conv,(q as any).quoteId)};
 }
 describe('Senses commercial lifecycle',()=>{
   it('preserves audience data, rejects invalid ages, and blocks unknown eligibility',async()=>{
+    await seedAdvice();
     await repo.save({...offer,audiences:'children',age_min:6,age_max:12,category_description:'Descripción aprobada'});
     expect(await repo.get('test')).toMatchObject({audiences:'children',age_min:6,age_max:12});
     await expect(repo.save({...offer,age_min:10,age_max:5})).rejects.toThrow('Edad');
@@ -46,9 +70,10 @@ describe('Senses commercial lifecycle',()=>{
     expect(await repo.quote(conv,'test')).toMatchObject({error:'audience_pending'});
   });
   it('resolves a category or number against the last actual listing only',async()=>{
-    await new MessagesRepo(repo.db).append(conv,'assistant','1. Consulta Junior',{toolCalls:[{toolName:'catalogQuery',input:{query:'consulta'},offerIds:['test']}]});
+    await seedAdvice();
+    await new MessagesRepo(repo.db).append(conv,'assistant','1. Consulta regular',{toolCalls:[{toolName:'catalogQuery',input:{query:'consulta'},offerIds:['test']}]});
     expect(await selectedOffer(repo,conv,'1')).toBe('test');
-    expect(await selectedOffer(repo,conv,'Junior')).toBe('test');
+    expect(await selectedOffer(repo,conv,'Senior')).toBe('test');
     expect(await selectedOffer(repo,conv,'Sí')).toBeNull();
     expect(await selectedOffer(repo,conv,'2')).toBeNull();
     const q=await repo.quote(conv,(await selectedOffer(repo,conv,'1'))!);
@@ -65,8 +90,10 @@ describe('Senses commercial lifecycle',()=>{
     const tools=buildTools({env,getConversationId:()=>conv});
     const result=await tools.catalogQuery.execute({query});
     const reply=catalogReply(result);
-    expect(reply).toContain('Junior');
-    expect(reply).toContain('Máster');
+    // Junior/Senior/Máster are internal categories: the customer-facing reply
+    // must use plain vocabulary and never expose the internal tier.
+    expect(reply).toContain('Paquete de evaluación psicológica');
+    expect(reply).not.toMatch(/\b(?:Junior|Senior|Máster)\b/);
     expect(reply).not.toContain('certificado');
     expect(await repo.db.all('SELECT * FROM commercial_quotes')).toHaveLength(0);
     expect(await repo.search('*')).toHaveLength(5);
@@ -118,15 +145,22 @@ describe('Senses commercial lifecycle',()=>{
     expect(image.headers.get('cache-control')).toContain('no-store');
     expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes);
     expect((await adminApp.request(`/commercial/receipt/${receipt.id}/image`,{},env)).status).toBe(401);
-    const html=await (await adminApp.request('/commercial/payments',{headers:auth},env)).text();
-    expect(html).toContain('YAPE1234');expect(html).toContain('Abrir captura guardada');
+    // The review queue moved to the pipeline; it links the archived image and
+    // keeps the payment as received-but-unverified.
+    const html=await (await adminApp.request('/pipeline',{headers:auth},env)).text();
+    expect(html).toContain('Abrir comprobante');
+    expect(html).toContain('Comprobante recibido; pago sin verificar');
   });
-  it('keeps incomplete screenshots for human review and flags amounts at or below one sol',async()=>{
+  it('keeps incomplete screenshots for human review without interpreting them financially',async()=>{
     const messageId=await new MessagesRepo(repo.db).append(conv,'user','Comprobante incompleto');
     const image=new Uint8Array([137,80,78,71,13,10,26,10]);
     const result=await saveReceipt(env,conv,{messageId,images:[{image}]},{imageIndex:0,amount:1,currency:null,recipient:null,date:null,time:null,operation:null,method:null});
-    expect(result).toHaveProperty('receiptId');expect((result as any).issues).toContain('El monto debe ser mayor a S/ 1.00');
-    expect((result as any).issues).toContain('Falta fecha legible');
+    // Financial interpretation belongs to the human team: the bot stores the
+    // capture and its visible fields, without deciding whether it is valid.
+    expect(result).toMatchObject({status:'pending_review',issues:[]});
+    const receipt=await repo.db.first<Receipt>('SELECT * FROM payment_receipts WHERE id=?',[(result as any).receiptId]);
+    expect(receipt).toMatchObject({amount_minor:100,paid_date:null,status:'pending_review'});
+    expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(0);
   });
   it('cannot register a screenshot from text alone or another conversation',async()=>{
     const fields={imageIndex:0,amount:20,currency:'PEN' as const,recipient:null,date:null,time:null,operation:null,method:null};
@@ -136,6 +170,7 @@ describe('Senses commercial lifecycle',()=>{
     expect(await repo.db.all('SELECT * FROM payment_receipts')).toHaveLength(0);
   });
   it('does not quote missing advances or conflicting/expired tariffs',async()=>{
+    await seedAdvice();
     await repo.save({...offer,advance_minor:null});expect(await repo.quote(conv,'test')).toMatchObject({error:'advance_missing'});
     await repo.save({...offer,conflict:1});expect(await repo.quote(conv,'test')).toMatchObject({error:'conflicting_sources'});
     expect((await repo.search('consulta'))[0].priceMinor).toBeNull();
@@ -147,6 +182,7 @@ describe('Senses commercial lifecycle',()=>{
     expect(res.status).toBe(401);
   });
   it('requires presentation and subsequent explicit acceptance, never a model boolean',async()=>{
+    await seedAdvice();
     const q=await repo.quote(conv,'test');expect(await repo.accept(conv,(q as any).quoteId)).toMatchObject({error:'explicit_acceptance_required'});
     expect(await repo.db.all('SELECT * FROM commercial_payments')).toHaveLength(0);
   });
@@ -156,20 +192,25 @@ describe('Senses commercial lifecycle',()=>{
     expect(await repo.paymentStatus('other',(p as any).paymentId)).toBeNull();
     expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(0);
     expect(await repo.accept(conv,(q as any).quoteId)).toMatchObject({paymentId:(p as any).paymentId,instructions:'Transferencia a destinatario verificado de prueba'});
+    await attachReview((p as any).paymentId,'Caja Test');
     await repo.verify((p as any).paymentId,'REF-1','Caja Test');
     await repo.verify((p as any).paymentId,'REF-1','Caja Test');
     expect(await repo.paymentStatus(conv,(p as any).paymentId)).toMatchObject({status:'verified'});
     expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(1);
-    expect(await repo.db.all("SELECT * FROM tickets WHERE category='commercial'")).toHaveLength(1);
+    // Verification creates the coordination task; a commercial support ticket
+    // is only opened when a human handoff is actually requested.
+    expect(await repo.db.all("SELECT * FROM tickets WHERE category='commercial'")).toHaveLength(0);
     expect(await repo.db.first('SELECT status FROM leads WHERE id=?',[`quote:${(q as any).quoteId}`])).toMatchObject({status:'sold'});
   });
   it('rejects a changed offer before acceptance',async()=>{
+    await seedAdvice();
     const q=await repo.quote(conv,'test');await repo.save({...offer,price_minor:9000});
     expect(await repo.accept(conv,(q as any).quoteId)).toMatchObject({error:'quote_changed'});
   });
   it('does not let one transaction confirm two orders and rolls back task creation',async()=>{
-    const {p}=await acceptedRequest();await repo.verify((p as any).paymentId,'UNIQUE-REF','Caja');
+    const {p}=await acceptedRequest();await attachReview((p as any).paymentId,'Caja');await repo.verify((p as any).paymentId,'UNIQUE-REF','Caja');
     await repo.db.run("INSERT INTO commercial_payments(id,quote_id,conversation_id,amount_minor,created_at) VALUES('p2','q2',?,2000,?)",[conv,Date.now()]);
+    await attachReview('p2','Caja');
     await expect(repo.verify('p2','UNIQUE-REF','Caja')).rejects.toThrow();
     expect(await repo.paymentStatus(conv,'p2')).toMatchObject({status:'pending'});
     expect(await repo.db.all('SELECT * FROM commercial_coordination')).toHaveLength(1);
@@ -210,8 +251,10 @@ describe('Senses commercial lifecycle',()=>{
     const html=await (await adminApp.request('/commercial',{headers:auth},env)).text();
     expect(html).not.toContain('desde los PDF');
     expect(html).toContain('Nuevo servicio / tarifa');
+    // SENSES keeps the commercial workflow always on; saving empty settings
+    // must not silently disable price/acceptance controls.
     await post('/commercial/settings',{});
-    expect((await resolveAgentConfig(env,['scheduleAppointment'])).sensesCommercial).toBe(false);
+    expect((await resolveAgentConfig(env,['scheduleAppointment'])).sensesCommercial).toBe(true);
   });
   it('opens a modal and saves offers and settings as fragments without redirects',async()=>{
     const headers={...auth,'HX-Request':'true'};

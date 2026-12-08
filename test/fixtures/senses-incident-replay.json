@@ -1,0 +1,254 @@
+{
+  "name": "senses-incident-replay",
+  "version": 1,
+  "createdAt": "2026-12-08",
+  "reconstruction": {
+    "reason": "La conversación productiva del incidente fue eliminada antes de este trabajo.",
+    "source": "Tabla de 12 intercambios del DIAGNOSTICO-ARQUITECTURA-CONVERSACIONAL.md, secciones 3 y 7.",
+    "anonymized": true,
+    "notes": [
+      "El turno 2 se completa con un nombre y un motivo genéricos; no reproduce datos personales reales.",
+      "Las interpretaciones de los turnos 5 a 8 son reconstrucciones de lo que el intérprete devolvió en el incidente, no la interpretación ideal.",
+      "Ningún escenario envía mensajes a canales reales: el adaptador de salida se captura en memoria y D1 es local.",
+      "Las variaciones y los casos negativos viven en la misma batería para que un cambio de redacción no oculte el problema de fondo."
+    ]
+  },
+  "turns": [
+    {
+      "turn": 1,
+      "user": "hola",
+      "understanding": { "intent": "other", "answeredField": "none" },
+      "expect": {
+        "kind": "welcome",
+        "contains": ["Bienvenido"],
+        "excludes": ["S/ 90"],
+        "noNewPayment": true
+      },
+      "diagnosis": "Ruta fija welcomeGreeting; razonable."
+    },
+    {
+      "turn": 2,
+      "user": "Me llamo Ana",
+      "understanding": { "intent": "care_request", "answeredField": "none" },
+      "expect": {
+        "kind": "recipient",
+        "contains": ["atención sería para ti"],
+        "excludes": ["S/ 90"],
+        "noNewPayment": true
+      },
+      "diagnosis": "recipient_missing; pregunta necesaria, sin acogida contextual."
+    },
+    {
+      "turn": 3,
+      "user": "Si",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "recipient",
+        "facts": { "patientSubject": "self" }
+      },
+      "expect": {
+        "kind": "visit",
+        "contains": ["primera consulta"],
+        "excludes": ["S/ 90"],
+        "noNewPayment": true
+      },
+      "diagnosis": "visit_missing; conserva el destinatario. Un «si» a esta pregunta no acepta nada."
+    },
+    {
+      "turn": 4,
+      "user": "Es la primera vez",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "visit",
+        "facts": { "visit": "new" }
+      },
+      "expect": {
+        "kind": "quote",
+        "contains": ["S/ 90.00", "S/ 50.00", "S/ 40.00", "conversar", "orientación", "presencial", "no confirma la cita"],
+        "excludes": ["menor precio", "S/ 80.00", "Junior", "Senior", "Máster"],
+        "noNewPayment": true,
+        "explainsServiceBeforePrice": true
+      },
+      "diagnosis": "ready_for_quote → catálogo → cotización. La Fase 3 explica qué es la sesión y para qué sirve antes de los importes."
+    },
+    {
+      "turn": 5,
+      "user": "¿A por qué esa sesión?",
+      "understanding": { "intent": "other", "answeredField": "none", "action": { "kind": "ask_doubt" } },
+      "knowledge": {
+        "query": "para qué sirve la consulta regular",
+        "system": "Contexto aprobado: la Consulta o sesión regular es un espacio para conversar sobre lo que preocupa a la persona y recibir orientación sobre los siguientes pasos. No exige preparación especial.",
+        "result": { "status": "success", "results": [{ "content": "La consulta regular permite conversar con un psicólogo y recibir orientación." }] }
+      },
+      "llmReply": "La sesión regular es un espacio para conversar sobre lo que te preocupa y recibir orientación sobre los siguientes pasos. No es un interrogatorio ni necesitas preparar algo especial.",
+      "expect": {
+        "kind": "doubt",
+        "contains": ["conversar", "orientación"],
+        "excludes": ["¿Qué te gustaría aclarar?", "menor precio"],
+        "noNewPayment": true
+      },
+      "diagnosis": "ask_doubt no debe interceptar una pregunta ya explícita; la Fase 2 la envía al resolver informativo."
+    },
+    {
+      "turn": 6,
+      "user": "¿Qué me van a preguntar?",
+      "understanding": { "intent": "other", "answeredField": "none", "action": { "kind": "ask_doubt" } },
+      "knowledge": {
+        "query": "qué preguntan en una primera sesión",
+        "system": "Contexto aprobado: en la primera sesión el psicólogo escucha y pregunta para comprender la situación. No es un cuestionario con respuestas correctas.",
+        "result": { "status": "success", "results": [{ "content": "La primera sesión permite conversar y recibir orientación; no es un interrogatorio." }] }
+      },
+      "llmReply": "En la primera sesión podrás conversar con el psicólogo, que te escuchará y te hará preguntas para entender qué necesitas. No hay respuestas correctas ni incorrectas.",
+      "expect": {
+        "kind": "doubt",
+        "contains": ["conversar", "pregunt"],
+        "excludes": ["¿Qué te gustaría aclarar?", "menor precio"],
+        "noNewPayment": true,
+        "notRepeatPrevious": true
+      },
+      "diagnosis": "Repetía exactamente la pregunta del turno anterior; la Fase 2 responde la duda concreta en lugar de repetir."
+    },
+    {
+      "turn": 7,
+      "user": "¿Qué me van a preguntar en la sesión?",
+      "understanding": { "intent": "information", "answeredField": "none", "action": { "kind": "none" } },
+      "knowledge": {
+        "query": "qué preguntan en una primera sesión",
+        "system": "Contexto aprobado: la primera sesión es un espacio para conversar sobre lo que preocupa a la persona y orientarla sobre los siguientes pasos. No es un interrogatorio ni requiere preparación especial.",
+        "result": {
+          "status": "success",
+          "results": [
+            { "content": "La primera sesión permite conversar con un psicólogo y recibir orientación sobre cómo continuar." }
+          ]
+        }
+      },
+      "llmReply": "En la sesión podrás conversar con un psicólogo sobre lo que te preocupa y recibir orientación sobre cómo continuar. No necesitas preparar nada especial ni responder un cuestionario.",
+      "expect": {
+        "kind": "info",
+        "contains": ["conversar", "orientación"],
+        "excludes": ["¿Qué te gustaría aclarar?", "menor precio", "S/ 80.00"],
+        "noNewPayment": true
+      },
+      "diagnosis": "Recupera conocimiento y resuelve la duda; no debe repetir la oferta económica."
+    },
+    {
+      "turn": 8,
+      "user": "Si",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "none",
+        "facts": { "priceConcern": "explicit" }
+      },
+      "llmReply": "No hay problema. Si más adelante tienes una duda concreta sobre la sesión, puedo aclarártela sin compromiso.",
+      "expect": {
+        "kind": "info",
+        "contains": ["duda"],
+        "excludes": ["menor precio", "S/ 80.00", "opción económica", "menor costo"],
+        "noNewPayment": true,
+        "noUnsolicitedAlternative": true
+      },
+      "diagnosis": "Interpretación reconstruida: un «si» ambiguo llegó marcado como objeción al precio. La Fase 2 exige que las palabras del cliente respalden ese hecho y no ofrece la alternativa sin solicitud."
+    },
+    {
+      "turn": 9,
+      "user": "menor precio",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "none",
+        "facts": { "priceConcern": "explicit" }
+      },
+      "expect": {
+        "kind": "alternative",
+        "contains": ["S/ 80.00", "S/ 8.00", "S/ 72.00"],
+        "noNewPayment": true
+      },
+      "diagnosis": "Aquí sí hay petición económica explícita; la alternativa real del catálogo es válida."
+    },
+    {
+      "turn": 10,
+      "user": "Esta bien ese",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "none",
+        "action": { "kind": "request_payment", "targetId": "current_quote", "confidence": "high" }
+      },
+      "expect": {
+        "kind": "payment",
+        "contains": ["Yape", "apellido"],
+        "excludes": ["pago verificado", "cita confirmada"],
+        "newPayment": true
+      },
+      "diagnosis": "acceptQuote exitoso, pago pendiente; reutiliza el nombre declarado y pide el apellido."
+    },
+    {
+      "turn": 11,
+      "user": "Torres",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "identity",
+        "facts": { "patientGivenName": "Ana", "patientSurname": "Torres" }
+      },
+      "expect": {
+        "kind": "registration",
+        "contains": ["WhatsApp"],
+        "excludes": ["S/ 90", "S/ 80"],
+        "noNewPayment": true
+      },
+      "diagnosis": "Registro estructurado; reutilización adecuada del nombre."
+    },
+    {
+      "turn": 12,
+      "user": "Si",
+      "understanding": {
+        "intent": "answer",
+        "answeredField": "contact",
+        "facts": { "contactConfirmed": "true" }
+      },
+      "expect": {
+        "kind": "registration_done",
+        "contains": ["datos quedaron completos", "comprobante"],
+        "excludes": ["pago verificado", "cita confirmada"],
+        "noNewPayment": true
+      },
+      "diagnosis": "Registro terminado. No afirma pago verificado ni cita confirmada."
+    }
+  ],
+  "negativeCases": [
+    {
+      "id": "not-expensive",
+      "text": "No me parece caro",
+      "economicAlternative": false,
+      "note": "Negación de objeción: no debe activar una alternativa económica."
+    },
+    {
+      "id": "will-think",
+      "text": "Lo pensaré",
+      "economicAlternative": false,
+      "note": "Indecisión sin rechazo por precio; no se infiere presupuesto."
+    },
+    {
+      "id": "silence",
+      "text": "",
+      "economicAlternative": false,
+      "note": "El silencio no es una señal de precio; no debe producir una oferta."
+    },
+    {
+      "id": "specific-question",
+      "text": "¿Por qué esa sesión?",
+      "economicAlternative": false,
+      "note": "Una duda concreta no cambia la tarifa."
+    },
+    {
+      "id": "explicit-lower-price",
+      "text": "¿Hay algo más económico?",
+      "economicAlternative": true,
+      "note": "Solicitud explícita: sí permite consultar la alternativa autorizada."
+    },
+    {
+      "id": "acceptance-as-information",
+      "text": "Sí",
+      "economicAlternative": false,
+      "note": "Un «sí» que responde a información no es una aceptación ni una objeción de precio."
+    }
+  ]
+}

@@ -71,7 +71,6 @@ import { renderBusinessContext } from "../businessContext";
 import { DEFAULT_LOGO_DATA_URL } from "./brand";
 import { commerceAdmin } from "./commerce-routes";
 import { pipelineAdmin } from './pipeline-routes';
-import { getAgentStub } from '../agentStub';
 
 export const adminApp = new Hono<{ Bindings: Env }>();
 
@@ -122,19 +121,6 @@ adminApp.get("/upgrade", (c) => c.html(renderUpgrade(c.env)));
 
 // Root → default tab.
 adminApp.get("/", (c) => c.redirect("/admin/overview"));
-adminApp.post('/maintenance/test-reset-agents',async c=>{
- const body=await c.req.json();
- if(body.confirmation!=='RESET_SENSES_TESTS_20261206'||!['snapshot','reset'].includes(body.action))return c.json({error:'invalid request'},400);
- const paused=await c.env.DB.prepare("SELECT value FROM settings WHERE key='bot_paused'").first<{value:string}>();
- if(paused?.value!=='1')return c.json({error:'bot must be paused'},409);
- const rows=await c.env.DB.prepare('SELECT channel,channel_user_id FROM conversations').all<{channel:string;channel_user_id:string}>();
- const agents=[];
- for(const row of rows.results){
-  const result=await getAgentStub(c.env,`${row.channel}:${row.channel_user_id}`).temporaryTestReset(body.action);
-  agents.push({channel:row.channel,channelUserId:row.channel_user_id,result});
- }
- return c.json({agents});
-});
 
 // Selector de proyectos (header): instancia actual + hermanas de PEER_BOTS.
 adminApp.get("/projects", (c) =>

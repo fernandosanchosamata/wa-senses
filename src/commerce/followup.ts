@@ -2,8 +2,8 @@ import type { Env } from '../env';
 import { Db } from '../db/client';
 import { SettingsRepo } from '../db/settings';
 import { MessagesRepo } from '../db/messages';
-import { CommerceRepo, economicBlock, money } from './repo';
-import { advice, adviceAudience, regular, normalize } from './advice';
+import { CommerceRepo, economicBlock } from './repo';
+import { advice, regular, normalize } from './advice';
 import { pickAdapter } from '../replies/sender';
 import { resolveAgentConfig } from '../settings-loader';
 
@@ -47,8 +47,8 @@ export async function runCommercialFollowups(env:Env,now=Date.now(),limit=6,dail
     const quote=await db.first<{offer_id:string}>('SELECT offer_id FROM commercial_quotes WHERE id=?',[cand.quote_id]);
     const senior=quote?await repo.get(quote.offer_id):null;
     if(!senior||!regular(senior)||normalize(senior.category)!=='senior'||economicBlock(senior)){skipped++;continue;}
-    const junior=(await repo.list()).find(o=>regular(o)&&normalize(o.category)==='junior'&&!economicBlock(o)&&(o.price_minor??Infinity)<(senior.price_minor??0)&&adviceAudience(o,state)==='confirmed'&&state.age!==undefined);
-    // Do not send a Junior offer without confirming the same consultation and patient eligibility.
+    // Silence is not a price objection. The follow-up never selects or offers a
+    // lower tariff; that alternative requires an explicit customer request.
 
     // Re-read all mutable eligibility immediately before the at-most-once claim.
     const fresh=await db.first<{id:string}>(`SELECT c.id FROM conversations c
@@ -61,10 +61,10 @@ export async function runCommercialFollowups(env:Env,now=Date.now(),limit=6,dail
     if(!fresh || Date.now()-cand.last_user_at>=23*HOUR || (await new SettingsRepo(db).get('bot_paused'))==='1'){skipped++;continue;}
     const claim=await db.run('INSERT OR IGNORE INTO followup_sends(conversation_id,reason,sent_at) VALUES(?,?,?)',[cand.id,'proposal_silence_18h',now]);
     if(!claim.meta.changes){skipped++;continue;}
-    const text=junior?`Hola 😊 ¿Te quedó alguna duda sobre la consulta? Si prefieres una opción de menor precio, también contamos con una consulta a ${money(junior.price_minor!)}. ¿Te gustaría conocer sus características?`:'Hola 😊 ¿Te quedó alguna duda sobre la consulta que te presentamos? Podemos ayudarte a aclararla cuando lo necesites.';
+    const text='Hola 😊 ¿Te quedó alguna duda sobre la consulta que te presentamos? Podemos ayudarte a aclararla cuando lo necesites.';
     try{
       await pickAdapter('zernio').sendReply({channel:'zernio',channelUserId:cand.channel_user_id,chunks:[text],interChunkDelayMs:0},env);
-      await new MessagesRepo(db).append(cand.id,'assistant',text,{toolCalls:[{toolName:'commercialFollowup',status:'sent',reason:'proposal_silence_18h',quoteId:cand.quote_id,offerId:junior?.id}]});
+      await new MessagesRepo(db).append(cand.id,'assistant',text,{toolCalls:[{toolName:'commercialFollowup',status:'sent',reason:'proposal_silence_18h',quoteId:cand.quote_id}]});
       await db.run("UPDATE conversations SET metadata=json_set(metadata,'$.commercialAdvice.followupSentAt',?) WHERE id=? AND json_valid(metadata)",[now,cand.id]);
       await db.run('UPDATE conversations SET last_message_at=? WHERE id=?',[now,cand.id]);
       console.log('[commercialFollowup]',{conversationId:cand.id,quoteId:cand.quote_id,status:'sent'});sent++;

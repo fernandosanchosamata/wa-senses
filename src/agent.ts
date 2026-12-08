@@ -23,7 +23,7 @@ import { commercialToolReply, catalogReply } from "./commerce/replies";
 import { contextualCatalogRequest, loadCatalogContext, currentCatalogFacts, cancelsCatalog } from './commerce/catalog-context';
 import { selectedOffer } from './commerce/selection';
 import { isExplicitAcceptance, contextualPaymentRequest } from './commerce/acceptance';
-import { advice,observeAdvice,saveAdvice,firstAttentionStep } from './commerce/advice';
+import { advice,observeAdvice,saveAdvice,firstAttentionStep,isConcreteQuestion,askDoubtPrompt,doubtsClearedPrompt,normalize } from './commerce/advice';
 import { understandConversation, type ConversationUnderstanding } from './commerce/understanding';
 import { handoffReturning } from './commerce/returning';
 import { publicCommercialText } from './commerce/public-offers';
@@ -71,15 +71,6 @@ export interface AgentIncomingPayload {
 }
 
 export class SupportAgent extends Agent<Env, SupportAgentState> {
-  async temporaryTestReset(action: 'snapshot' | 'reset') {
-    const before={state:this.state,schedules:this.getSchedules(),alarm:await this.ctx.storage.getAlarm()};
-    if(action==='reset'){
-      for(const schedule of this.getSchedules())await this.cancelSchedule(schedule.id);
-      await this.ctx.storage.deleteAlarm();
-      this.setState({...this.initialState});
-    }
-    return {before,pendingMessages:this.state.pendingMessages.length,schedules:this.getSchedules().length,alarm:await this.ctx.storage.getAlarm()};
-  }
   initialState: SupportAgentState = {
     conversationId: null,
     channel: "",
@@ -374,13 +365,24 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
-    if(understanding?.action?.kind==='doubts_cleared'||understanding?.action?.kind==='ask_doubt'){
-      const reply=understanding.action.kind==='doubts_cleared'
-        ?'Perfecto 💙. Cuando quieras continuar, puedo compartirte los datos para el adelanto.'
-        :'Claro 😊. ¿Qué te gustaría aclarar?';
-      await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'conversationUnderstanding',status:understanding.action.kind}]});
-      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[reply]},this.env);
+    if(understanding?.action?.kind==='doubts_cleared'){
+      await msgs.append(convId,'assistant',doubtsClearedPrompt,{toolCalls:[{toolName:'conversationUnderstanding',status:'doubts_cleared'}]});
+      await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[doubtsClearedPrompt]},this.env);
       return;
+    }
+    if(understanding?.action?.kind==='ask_doubt'){
+      const previousAssistant=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
+      const repeated=normalize(previousAssistant?.content??'')===normalize(askDoubtPrompt);
+      // A concrete question already says what the customer wants to know. If the
+      // bot already asked "what would you like to clarify?", repeating it is the
+      // loop observed in production. In both cases continue to the informative
+      // path so the doubt is actually answered.
+      if(!isConcreteQuestion(combined)&&!repeated){
+        await msgs.append(convId,'assistant',askDoubtPrompt,{toolCalls:[{toolName:'conversationUnderstanding',status:'ask_doubt'}]});
+        await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[askDoubtPrompt]},this.env);
+        return;
+      }
+      understanding={...understanding,action:{kind:'none',targetId:null,query:null,evidence:understanding.action?.evidence??combined,confidence:'high'}};
     }
     if(understanding?.intent==='ambiguous'&&understanding.clarification){
       await msgs.append(convId,'assistant',understanding.clarification,{toolCalls:[{toolName:'conversationUnderstanding',status:'clarification_required',answeredField:understanding.answeredField}]});
@@ -470,7 +472,12 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       if(firstStep?.query&&result?.status==='found'&&result.matches?.length===1&&!result.needsAge){
         const offer=result.matches[0];
         const quote=await tools.quoteService.execute({offerId:offer.id});
-        const reply=commercialToolReply('quoteService',quote,{lowerPriceAlternative:firstStep.reason==='lower_price_requested'})!;
+        const reply=commercialToolReply('quoteService',quote,{
+          lowerPriceAlternative:firstStep.reason==='lower_price_requested',
+          firstAttention:firstStep.reason==='ready_for_quote'||firstStep.reason==='price_requested',
+          visit:commercialAdvice?.visit,
+          unsure:commercialAdvice?.unsure,
+        })!;
         const diagnostics=[{toolName:'commercialSequence',status:firstStep.reason},{toolName:'catalogQuery',input:{query:directCatalogQuery},offerIds:[offer.id],status:result.status},{toolName:'quoteService',input:{offerId:offer.id},quoteId:quote.quoteId,status:quote.error??'presented'}];
         console.log('[commercialSequence]',{conversationId:convId,reason:firstStep.reason,offerId:offer.id,status:quote.error??'presented'});
         await msgs.append(convId,'assistant',reply,{toolCalls:diagnostics});
@@ -545,8 +552,15 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     for(const name of ['quoteService','acceptQuote','getPaymentStatus','submitPaymentReceipt']) if(enabledTools[name]?.execute){
       const execute=enabledTools[name].execute;
       enabledTools[name]={...enabledTools[name],execute:async(...args:any[])=>{
+        // A first quote for this offer is the recommendation moment: explain the
+        // service before showing its amounts. Later re-quotes stay concise.
+        const firstQuote=name==='quoteService'&&typeof args[0]?.offerId==='string'
+          ?!(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND offer_id=? AND status IN ('presented','accepted') LIMIT 1",[convId,args[0].offerId]))
+          :false;
         const result=await execute(...args);
-        if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=commercialToolReply(name,result);
+        if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=name==='quoteService'
+          ?commercialToolReply(name,result,{firstAttention:firstQuote,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure})
+          :commercialToolReply(name,result);
         if(name==='acceptQuote'&&result?.paymentId){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply+=`\n\n${question}`;}
         catalogDiagnostics.push({toolName:name,input:args[0],status:result?.error??result?.status??'success',quoteId:result?.quoteId,paymentId:result?.paymentId,receiptId:result?.receiptId});
         return result;

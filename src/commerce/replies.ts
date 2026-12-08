@@ -1,6 +1,22 @@
 import { money } from './repo';
 import { publicDescription, publicCommercialText } from './public-offers';
 
+const normalizedName=(name:string)=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+/**
+ * Approved public purpose for the first-attention consultation. The legacy
+ * catalog descriptions mention internal staff categories, so they are not used
+ * here as customer-facing copy. Prices and modality still come from the catalog.
+ */
+const regularConsultationPurpose='Es un espacio para conversar con un psicólogo sobre lo que te preocupa y recibir orientación sobre los siguientes pasos.';
+const advanceDoesNotConfirm='El adelanto no confirma la cita: el equipo coordina el día y la hora.';
+
+export interface QuoteReplyContext {
+  lowerPriceAlternative?:boolean;
+  firstAttention?:boolean;
+  visit?:'new'|'returning';
+  unsure?:boolean;
+}
+
 /** A successful catalog read remains useful even if the model cannot narrate it. */
 export function catalogReply(value:unknown):string|undefined {
   if(!value||typeof value!=='object')return;
@@ -25,7 +41,7 @@ export function catalogReply(value:unknown):string|undefined {
 }
 
 /** Render contractual amounts from tool data instead of free LLM arithmetic. */
-export function commercialToolReply(name:string,value:unknown,context?:{lowerPriceAlternative?:boolean}):string|undefined {
+export function commercialToolReply(name:string,value:unknown,context?:QuoteReplyContext):string|undefined {
   if(!value||typeof value!=='object')return;
   const r=value as Record<string,unknown>;
   if(r.error==='participants_clarification_required')return typeof r.message==='string'&&r.message.trim()
@@ -43,14 +59,19 @@ export function commercialToolReply(name:string,value:unknown,context?:{lowerPri
   if(r.error==='quote_not_available'||r.error==='quote_changed')return 'Necesito presentarte una propuesta actualizada antes de solicitar el adelanto. La anterior venció o sus datos cambiaron. ¿Qué servicio quieres revisar?';
   if(r.error)return 'Gracias por tu paciencia 💙. Necesitamos que nuestro equipo revise los datos para poder continuar. Por ahora, esta gestión sigue pendiente de confirmación. Si enviaste un comprobante, puedes consultarnos por aquí para confirmar que quedó recibido. 😊';
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {
+    const modality=typeof r.modality==='string'&&r.modality.trim()?r.modality.trim().toLowerCase():'';
     if(context?.lowerPriceAlternative){
-      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}.`);
+      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${modality?` (${modality})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}. ${advanceDoesNotConfirm}`);
     }
-    return publicCommercialText(`${r.name}${typeof r.modality==='string'&&r.modality.trim()?` (${r.modality.toLowerCase()})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ¿Tienes alguna duda? 😊`);
+    if(context?.firstAttention&&normalizedName(String(r.name))==='consulta o sesion regular'){
+      const connection=context.visit==='new'?'Perfecto. Como sería tu primera atención, ':context.unsure?'Perfecto. Para orientarte, ':'Perfecto. ';
+      return publicCommercialText(`${connection}una opción para comenzar es la ${r.name}${modality?`, ${modality}`:''}.\n\n${regularConsultationPurpose}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
+    }
+    return publicCommercialText(`${r.name}${modality?` (${modality})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda? 😊`);
   }
   if(name==='acceptQuote'&&r.paymentId){
     if(r.status==='verified')return 'El adelanto figura verificado. El equipo de psicólogos coordina la atención; el pago por sí solo no confirma una cita.';
-    return `Te comparto las instrucciones oficiales para hacer el adelanto.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}`;
+    return `Te comparto las instrucciones oficiales para hacer el adelanto.${typeof r.amountMinor==='number'?` Adelanto: ${money(r.amountMinor)}.`:''}${r.instructions?`\n${r.instructions}`:''}\n\nEl pago queda pendiente de verificación y no confirma la cita por sí solo.`;
   }
   if(name==='getPaymentStatus'&&r.status){
     if(r.coordination_status==='appointment_confirmed')return `La cita está registrada como confirmada${r.professional?` con ${r.professional}`:''}, el ${r.appointment_at} (${r.appointment_zone}).`;

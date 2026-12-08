@@ -4,10 +4,13 @@ import { administrativeMemoryFact } from '../../src/commerce/privacy';
 import { administrativeRequest,safetyRequest } from '../../src/commerce/guard';
 
 describe('Commercial rendering and priority rules',()=>{
-  it('renders separate catalog options when the model cannot answer',()=>{
+  it('renders separate catalog options in customer vocabulary, not internal categories',()=>{
     const reply=catalogReply({status:'found',matches:[{name:'Evaluación psicológica',category:'Junior',sessions:6,modality:'Presencial',priceMinor:45000,advanceMinor:4500,block:null},{name:'Evaluación psicológica',category:'Máster',sessions:6,modality:'Presencial',priceMinor:49990,advanceMinor:4999,block:null}]});
-    expect(reply).toContain('1. Evaluación psicológica — Junior');
-    expect(reply).toContain('2. Evaluación psicológica — Máster');
+    expect(reply).toContain('1. Evaluación psicológica');
+    expect(reply).toContain('2. Evaluación psicológica');
+    expect(reply).toContain('Opción de consulta de menor precio.');
+    expect(reply).toContain('Atención con un profesional de mayor especialización.');
+    expect(reply).not.toMatch(/—\s*(?:Junior|Senior|Máster)\b/);
     expect(reply).toContain('S/ 45.00');
     expect(reply).toContain('S/ 49.99');
     expect(catalogReply({status:'error',matches:[]})).toBeUndefined();
@@ -15,11 +18,12 @@ describe('Commercial rendering and priority rules',()=>{
   });
   it('acknowledges receipt storage without confirming a payment',()=>{
     const reply=commercialToolReply('submitPaymentReceipt',{receiptId:'r',status:'pending_review',issues:[]});
-    expect(reply).toContain('guardé tu comprobante');
-    expect(reply).toContain('pendiente de confirmación');
-    expect(commercialToolReply('submitPaymentReceipt',{error:'current_image_required'})).not.toContain('guardé');
+    expect(reply).toContain('quedó guardado');
+    expect(reply).toContain('revise el pago');
+    expect((reply??'').toLowerCase()).not.toContain('pago confirmado');
+    expect(commercialToolReply('submitPaymentReceipt',{error:'current_image_required'})).not.toContain('quedó guardado');
   });
-  it('renders approved amounts without displaying legacy contractual terms',()=>{
+  it('renders approved amounts without displaying legacy contractual terms and warns that payment does not confirm the appointment',()=>{
     const text=commercialToolReply('quoteService',{name:'Consulta',category:'Junior',priceMinor:9990,advanceMinor:2000,balanceMinor:7990,terms:'Coordinar fecha con el equipo.'});
     expect(text).toContain('S/ 99.90');expect(text).toContain('S/ 79.90');expect(text).not.toContain('Coordinar fecha con el equipo.');
     expect(text).toContain('no confirma la cita');
@@ -29,13 +33,35 @@ describe('Commercial rendering and priority rules',()=>{
     expect(commercialToolReply('getPaymentStatus',{status:'verified',coordination_status:'pending'})).toContain('pendiente de coordinación');
     expect(commercialToolReply('getPaymentStatus',{status:'verified',coordination_status:'appointment_confirmed',professional:'Profesional confirmado',appointment_at:'2026-12-02T10:00',appointment_zone:'America/Lima'})).toContain('registrada como confirmada');
   });
-  it('shares configured Yape instructions directly after acceptance',()=>{
+  it('shares configured Yape instructions directly after acceptance and repeats that payment does not confirm the appointment',()=>{
     const instructions='Yape: 900000000. Titular: Destinatario de prueba.';
     const reply=commercialToolReply('acceptQuote',{paymentId:'x',status:'pending',amountMinor:2000,instructions});
     expect(reply).toContain(instructions);
     expect(reply).toContain('S/ 20.00');
     expect(reply).toContain('no confirma la cita');
     expect(commercialToolReply('acceptQuote',{error:'payment_instructions_missing'})).toContain('Todavía no tengo configurados los datos oficiales');
+  });
+  it('explains the regular consultation before its amounts in the first recommendation',()=>{
+    const text=commercialToolReply('quoteService',{
+      name:'Consulta o sesión regular',modality:'Presencial',priceMinor:9000,advanceMinor:5000,balanceMinor:4000,
+      description:'Consulta o sesión regular con un profesional Senior de especialización intermedia.',
+    },{firstAttention:true,visit:'new'})??'';
+    const purpose=text.search(/conversar|orientaci[oó]n/i);
+    const firstAmount=text.search(/S\s*\/\s*\d/);
+    expect(purpose).toBeGreaterThanOrEqual(0);
+    expect(purpose).toBeLessThan(firstAmount);
+    expect(text).toContain('presencial');
+    expect(text).toContain('S/ 90.00');
+    expect(text).toContain('S/ 50.00');
+    expect(text).toContain('S/ 40.00');
+    expect(text).toContain('no confirma la cita');
+    expect(text).not.toMatch(/\b(?:junior|senior|m[aá]ster)\b/i);
+  });
+  it('does not invent price or modality when the catalog cannot quote',()=>{
+    const text=commercialToolReply('quoteService',{error:'quote_not_available'})??'';
+    expect(text).toContain('propuesta actualizada');
+    expect(text).not.toMatch(/S\s*\/\s*\d/);
+    expect(text).not.toMatch(/presencial|virtual/i);
   });
   it('does not preserve clinical or financial facts disguised as memory',()=>{
     expect(administrativeMemoryFact('Se llama María')).toBe(true);

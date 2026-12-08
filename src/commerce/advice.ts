@@ -6,10 +6,33 @@ import type { ConversationUnderstanding } from './understanding';
 
 export const normalize = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 export const regular = (o:Pick<Offer,'name'>) => normalize(o.name)==='consulta o sesion regular';
+export const askDoubtPrompt='Claro 😊. ¿Qué te gustaría aclarar?';
+export const doubtsClearedPrompt='Perfecto 💙. Si más adelante surge otra duda, puedes escribirme por aquí.';
+const undecidedPriceConcern=/\b(?:lo (?:voy a )?pensar[eé]?|lo pensare|me lo (?:voy a )?pensare|tengo que pensarlo|necesito pensarlo|dejame pensarlo|lo (?:voy a )?consultar[eé]?|lo consultare)\b/;
 export function explicitPriceConcern(text:string):boolean {
  const s=normalize(text);
- if(/\bno (?:esta|es|me parece) (?:tan |muy |un poco )?car[oa]\b/.test(s))return false;
- return /\b(?:(?:esta|es|me parece|me resulta) (?:un poco |algo |demasiado |muy )?car[oa]|muy car[oa]|no me alcanza|no (?:puedo|podemos) pagar|mas (?:barato|barata|economico|economica)|menor (?:precio|costo)|fuera de mi presupuesto)\b/.test(s);
+ if(/\b(?:no (?:me )?(?:parece|resulta|esta|es)|no lo (?:veo|encuentro)|para nada|nada)(?:\s+(?:tan|muy|un poco|algo|demasiado|nada))?\s+car[oa]\b/.test(s))return false;
+ return /\b(?:(?:esta|es|me parece|me resulta) (?:un poco |algo |demasiado |muy )?car[oa]|muy car[oa]|no me alcanza|no (?:puedo|podemos) pagar|(?:algo |una opcion |opcion )?mas (?:barat[oa]s?|economic[oa]s?)|(?:opcion|alternativa) (?:mas )?(?:barat[oa]|economic[oa])|menor (?:precio|costo)|precio (?:mas )?(?:bajo|economic[oa])|fuera de mi presupuesto)\b/.test(s);
+}
+/** A price fact is only valid when the customer's own words support it. */
+export function validPriceConcernFact(value:string|undefined,evidence:string|undefined):boolean {
+ if(!evidence)return false;
+ if(value==='explicit')return explicitPriceConcern(evidence);
+ if(value==='undecided')return undecidedPriceConcern.test(normalize(evidence));
+ return false;
+}
+const questionStarters=/^(?:(?:a|y|pero|entonces|oye|hola|disculpa|disculpe)\s+)?(?:por ?que|porque|para que|que|cual|quien|como|cuando|donde|cuanto|cuanta|cuantos|cuantas|hay|puedo|podria|tienen|tienes|seria|incluye|sirve|funciona|dime|explica|explicame|necesito saber|quisiera saber|me gustaria saber)\b/;
+/**
+ * Distinguishes a real question from an unspecific "I have a doubt". The
+ * interpreter may label both as `ask_doubt`, but only the second one should
+ * receive the fixed "what would you like to clarify?" prompt.
+ */
+export function isConcreteQuestion(text:string):boolean {
+ const s=normalize(text);
+ if(!s)return false;
+ if(/[?¿]/.test(text))return true;
+ if(questionStarters.test(s))return true;
+ return /\b(?:me gustaria saber|quisiera saber|necesito saber|tengo (?:una|otra) (?:pregunta|duda) (?:sobre|acerca)|te hago una pregunta)\b/.test(s);
 }
 export function asksVisit(text:string):boolean {
  const s=normalize(text);return /[?¿]/.test(s)&&/\b(?:recib\w*|atendi\w*)\b/.test(s)&&/\b(?:primera|antes|senses)\b/.test(s);
@@ -70,11 +93,23 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  if(understanding?.intent==='ambiguous')return null;
  const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
  const acceptsAlternative=/^(?:si|si por favor|claro|muestrame)[.!\s]*$/.test(s)&&/\b(?:alternativas|opcion (?:economica|de menor precio))\b/.test(normalize(previous?.content??''));
- const newPriceConcern=understanding?.facts.priceConcern?.messageId===understanding?.messageId&&understanding?.facts.priceConcern?.value==='explicit';
+ const concern=understanding?.facts.priceConcern;
+ const newPriceConcern=concern?.messageId===understanding?.messageId&&concern?.value==='explicit'&&validPriceConcernFact(concern.value,concern.evidence??text);
  if(newPriceConcern||explicitPriceConcern(text)||(!understanding&&acceptsAlternative)){
   state.juniorRequested=true;state.specializationRequested=false;state.pendingQuery='consulta sesion regular junior';
   await saveAdvice(db,id,state);
   return {query:state.pendingQuery,reason:'lower_price_requested'};
+ }
+ // A direct price question for the generic first-attention service must be
+ // answered, not hidden behind another question. Specific services stay with
+ // the informative/LLM path so the regular consultation is not imposed.
+ const asksPrice=/\b(?:cuanto|cuanta|precio|costo|tarifa|valor)\b/.test(s)&&
+  !/\b(?:pareja|familiar|evaluacion|paquete|terapia|lenguaje|psicopedagog|certificado|informe|nino|nina|adolescente)\b/.test(s);
+ if(asksPrice&&!state.juniorRequested&&!state.specializationRequested&&state.patientSubject&&(state.visit||state.unsure)&&
+  !(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))){
+  state.pendingQuery='consulta sesion regular senior';
+  await saveAdvice(db,id,state);
+  return {query:state.pendingQuery,reason:'price_requested'};
  }
  if(understanding?.intent==='information')return null;
  if(understanding?.action&&understanding.action.kind!=='none')return null;
@@ -90,7 +125,7 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  if(!state.visit&&!state.unsure)return {question:visitQuestionFor(state),reason:'visit_missing'};
  return {query:state.pendingQuery,reason:'ready_for_quote'};
 }
-export const commercialGuidance=`Regla comercial prioritaria: Junior, Senior y Máster son categorías INTERNAS. Nunca menciones esos nombres al cliente ni describas la oferta inicial como de especialización media o intermedia, aunque aparezcan en documentos o mensajes anteriores. Primera oferta: Consulta o sesión regular, tarifa interna Senior. Si hay una objeción explícita al precio o pide una opción económica, consulta la tarifa Junior y preséntala como una consulta de menor precio, siempre que corresponda al paciente. Si solicita mayor especialización, consulta Máster y explica que puede atenderlo un profesional de mayor especialización; comunica únicamente el precio real del catálogo, sin asumir que es superior. No infieras presupuesto por el nombre, forma de escribir o datos personales. El resumen registra hechos comerciales, no etiquetas personales. El silencio no prueba rechazo por precio. Si dice que lo pensará, ofrece explicar alternativas sin presionar. Pregunta si el PACIENTE recibió atención antes; conocer la marca no equivale a ser continuador. Si es o fue cliente, deriva inmediatamente al call center mediante handoffHuman (si el estado ya contiene returningTicketId, la derivacion ya fue registrada y no debes repetir avisos); no cotices, negocies, apliques descuentos ni pidas aceptar una propuesta. El equipo decide sus promociones. Puedes seguir respondiendo información complementaria de cualquier servicio, sin negociar el caso de un continuador. Informar sobre un servicio distinto no obliga a recomendarlo ni a contratarlo. Para nuevos o indecisos, la recomendación inicial sigue siendo la consulta regular. Un paquete específicamente solicitado puede contratarse tras explicar y confirmar su alcance. Respeta las validaciones del catálogo y quoteService. No inventes precios, capacidades, disponibilidad ni descuentos.`;
+export const commercialGuidance=`Regla comercial prioritaria: Junior, Senior y Máster son categorías INTERNAS. Nunca menciones esos nombres al cliente ni describas la oferta inicial como de especialización media o intermedia, aunque aparezcan en documentos o mensajes anteriores. Primera oferta: Consulta o sesión regular, tarifa interna Senior. Solo si hay una objeción económica explícita o pide una opción más económica, consulta la tarifa Junior y preséntala como una consulta de menor precio, siempre que corresponda al paciente. Si solicita mayor especialización, consulta Máster y explica que puede atenderlo un profesional de mayor especialización; comunica únicamente el precio real del catálogo, sin asumir que es superior. No infieras presupuesto por el nombre, forma de escribir o datos personales. El resumen registra hechos comerciales, no etiquetas personales. El silencio no prueba rechazo por precio. Si dice que lo pensará, no presiones ni ofrezcas una tarifa menor; deja la puerta abierta a resolver dudas. Pregunta si el PACIENTE recibió atención antes; conocer la marca no equivale a ser continuador. Si es o fue cliente, deriva inmediatamente al call center mediante handoffHuman (si el estado ya contiene returningTicketId, la derivacion ya fue registrada y no debes repetir avisos); no cotices, negocies, apliques descuentos ni pidas aceptar una propuesta. El equipo decide sus promociones. Puedes seguir respondiendo información complementaria de cualquier servicio, sin negociar el caso de un continuador. Informar sobre un servicio distinto no obliga a recomendarlo ni a contratarlo. Para nuevos o indecisos, la recomendación inicial sigue siendo la consulta regular. Un paquete específicamente solicitado puede contratarse tras explicar y confirmar su alcance. Respeta las validaciones del catálogo y quoteService. No inventes precios, capacidades, disponibilidad ni descuentos.`;
 
 /** Evidence comes from actual customer messages, never a model-supplied profile. */
 export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice> {
@@ -126,7 +161,6 @@ export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice>
   // A yes only answers a specific, server-generated question in the immediately preceding turn.
   let calls:Array<{toolName:string;status?:string;offerId?:string}>=[];try{calls=JSON.parse(previous?.tool_calls??'[]');}catch{}
   if(state.understandingOfferId && calls.some(c=>c.status==='package_understanding_required') && /^(si|si lo conozco|si conozco el paquete|si entiendo|lo conozco|ya lo conozco|si deseo continuar)[.!\s]*$/.test(s.replace(/,/g,'')))state.understoodOfferId=state.understandingOfferId;
-  if(calls.some(c=>c.toolName==='commercialFollowup'&&!!c.offerId)&&/^(si|si por favor|claro|muestrame)[.!\s]*$/.test(s))state.juniorRequested=true;
   if(last)state.evidenceMessageId=last.id;
   await saveAdvice(db,id,state);
   return state;
@@ -184,7 +218,7 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
   }
   const tier=normalize(offer.category);
   const allowed=state.specializationRequested?'master':state.juniorRequested?'junior':'senior';
-  if(['senior','junior','master'].includes(tier)&&tier!==allowed)return {error:'first_consultation_required',message:'Revisemos primero la consulta regular. Si prefieres una opción de menor precio o buscas mayor especialización, puedes indicármelo para consultar la alternativa que corresponda.'};
+  if(['senior','junior','master'].includes(tier)&&tier!==allowed)return {error:'first_consultation_required',message:'Revisemos primero la Consulta o sesión regular. Si buscas otro servicio, puedo mostrarte las opciones del catálogo.'};
   if(regular(offer)) {
     if(normalize(offer.category)==='senior'){
       if(state.visit||state.unsure)return null;
@@ -193,7 +227,7 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
     }
     if(tier==='junior'&&state.juniorRequested)return state.age===undefined&&(offer.age_min!=null||offer.age_max!=null)?{error:'patient_age_required',message:'¿Qué edad tiene el paciente? Así puedo comprobar si la consulta de menor precio corresponde a su edad.'}:null;
     if(tier==='master'&&state.specializationRequested)return null;
-    return {error:'first_consultation_required',message:'Como primera opción, revisemos la Consulta o sesión regular. Si prefieres una alternativa de menor costo, puedo comprobar si corresponde al paciente.'};
+    return {error:'first_consultation_required',message:'Como primera opción, revisemos la Consulta o sesión regular. Si buscas otro servicio, puedo mostrarte las opciones del catálogo.'};
   }
   if(state.understoodOfferId===offer.id)return null;
   const last=await repo.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
