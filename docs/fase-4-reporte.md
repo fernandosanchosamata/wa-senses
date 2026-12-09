@@ -12,7 +12,7 @@ local, canal capturado en memoria) y de pruebas unitarias.
 | Implementado | **Sí.** Cambios locales en `src/commerce/acceptance.ts`, `repo.ts`, `registration.ts`, `agent.ts`, `settings-loader.ts`, esquema y migración. |
 | Probado | **Sí.** `pnpm typecheck` limpio y suite de referencia en verde: 17 archivos, 145 pruebas. |
 | Validado por el usuario | **No.** Pendiente de esta revisión. |
-| Desplegado | **No.** Requiere aplicar primero la migración `20261209-acceptance-tracking.sql` en la base remota y contar con tu autorización. |
+| Desplegado | **Sí.** Migración aplicada en D1 remota y `pnpm run deploy` ejecutado el 9 de diciembre de 2026. Version ID `d8f9572a-0741-42cc-a6f9-a8602ff8a92c`; `/health` responde `ok`. |
 
 ## Problema que corrige
 
@@ -180,10 +180,13 @@ pnpm exec wrangler d1 execute senses_bot_db --file=src/db/migrations/20261209-ac
 pnpm run deploy
 ```
 
+- **Aplicada** el 9 de diciembre de 2026 en `senses_bot_db` (4 consultas, 6 filas escritas). Se
+  verificaron las columnas `presented_message_id`/`presented_at` y la tabla `commercial_events`.
+- **Desplegado** el 9 de diciembre de 2026 con Version ID
+  `d8f9572a-0741-42cc-a6f9-a8602ff8a92c`; `/health` responde `ok`.
 - La migración debe aplicarse **una sola vez** (los `ALTER TABLE` no son idempotentes).
 - Sin la migración, el código sigue aceptando con las verificaciones heredadas, pero no registra
-  `presented_message_id` ni eventos; conviene aplicarla antes de desplegar.
-- No se ejecutó ninguno de los dos pasos: requieren tu autorización.
+  `presented_message_id` ni eventos.
 
 ## Para validar la Fase 4
 
@@ -197,6 +200,6 @@ pnpm run deploy
 
 ## Pendientes fuera de la Fase 4
 
-- Aplicar la migración y desplegar (con autorización).
+- Validación de la Fase 4 por el usuario (recorrido completo hasta pago pendiente).
 - Limpieza de los 4 Durable Objects con estado: **pausada**, sin autorización.
 - Fase 5: estado unificado y política conversacional.
