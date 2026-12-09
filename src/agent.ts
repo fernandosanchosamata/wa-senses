@@ -22,7 +22,7 @@ import { administrativeMemoryFact } from "./commerce/privacy";
 import { commercialToolReply, catalogReply } from "./commerce/replies";
 import { contextualCatalogRequest, loadCatalogContext, currentCatalogFacts, cancelsCatalog } from './commerce/catalog-context';
 import { selectedOffer } from './commerce/selection';
-import { isExplicitAcceptance, contextualPaymentRequest } from './commerce/acceptance';
+import { fallbackAcceptance, contextualPaymentRequest, contextualAcceptanceAllowed } from './commerce/acceptance';
 import { advice,observeAdvice,saveAdvice,firstAttentionStep,bindPendingAnswer,isConcreteQuestion,askDoubtPrompt,doubtsClearedPrompt,normalize } from './commerce/advice';
 import { understandConversation, type ConversationUnderstanding } from './commerce/understanding';
 import { handoffReturning } from './commerce/returning';
@@ -422,7 +422,11 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
 
     // Consent to the latest actual proposal is deterministic, including delivery
     // of official payment instructions, even if the model is unavailable.
-    const paymentRequested=understanding?contextualPaymentRequest(understanding,lastUserMsg?.id??''):isExplicitAcceptance(combined);
+    const previousAssistantForAcceptance=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
+    const previousAssistantText=previousAssistantForAcceptance?.content??'';
+    const paymentRequested=understanding
+      ? contextualPaymentRequest(understanding,lastUserMsg?.id??'')&&contextualAcceptanceAllowed(previousAssistantText,understanding.action?.evidence??combined)
+      : fallbackAcceptance(previousAssistantText,combined);
     if(paymentRequested&&!firstStep?.query&&!capturedReceiptReply&&cfg.enabledToolNames.includes('acceptQuote')){
       const repo=new CommerceRepo(this.env);
       const proposal=await repo.db.first<{id:string;offer_id:string}>("SELECT id,offer_id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
@@ -431,7 +435,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         if('error' in result&&['explicit_acceptance_required','quote_changed','quote_not_available'].includes(result.error??'')&&cfg.enabledToolNames.includes('quoteService')){
           const quote=await tools.quoteService.execute({offerId:proposal.offer_id});
           const reply=commercialToolReply('quoteService',quote)!;
-          await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:proposal.offer_id},quoteId:quote.quoteId,status:quote.error??'presented',reason:'acceptance_recovery'}]});
+          const presentedMessageId=await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:proposal.offer_id},quoteId:quote.quoteId,status:quote.error??'presented',reason:'acceptance_recovery'}]});
+          if(quote.quoteId&&!quote.error)await repo.markPresented(quote.quoteId,presentedMessageId);
           await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1)},this.env);
           return;
         }
@@ -464,7 +469,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if(selected){
       const result=await tools.quoteService.execute({offerId:selected});
       const reply=commercialToolReply('quoteService',result)!;
-      await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:selected},quoteId:result.quoteId,status:result.error??'presented'}]});
+      const presentedMessageId=await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:selected},quoteId:result.quoteId,status:result.error??'presented'}]});
+      if(result.quoteId&&!result.error)await new CommerceRepo(this.env).markPresented(result.quoteId,presentedMessageId);
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1)},this.env);
       return;
     }
@@ -482,7 +488,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         })!;
         const diagnostics=[{toolName:'commercialSequence',status:firstStep.reason},{toolName:'catalogQuery',input:{query:directCatalogQuery},offerIds:[offer.id],status:result.status},{toolName:'quoteService',input:{offerId:offer.id},quoteId:quote.quoteId,status:quote.error??'presented'}];
         console.log('[commercialSequence]',{conversationId:convId,reason:firstStep.reason,offerId:offer.id,status:quote.error??'presented'});
-        await msgs.append(convId,'assistant',reply,{toolCalls:diagnostics});
+        const presentedMessageId=await msgs.append(convId,'assistant',reply,{toolCalls:diagnostics});
+        if(quote.quoteId&&!quote.error)await new CommerceRepo(this.env).markPresented(quote.quoteId,presentedMessageId);
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1)},this.env);
         return;
       }
@@ -535,6 +542,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     let contactActionReply: string | undefined;
     let commercialActionReply: string | undefined=capturedReceiptReply;
     let catalogFallback: string | undefined;
+    const presentedQuoteIds: string[]=[];
     let catalogGuidance: string | undefined;
     const catalogDiagnostics:unknown[]=capturedReceiptDiagnostic?[capturedReceiptDiagnostic]:[];
     let incompleteReply = false;
@@ -560,6 +568,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           ?!(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND offer_id=? AND status IN ('presented','accepted') LIMIT 1",[convId,args[0].offerId]))
           :false;
         const result=await execute(...args);
+        if(name==='quoteService'&&result&&typeof result==='object'&&'quoteId' in result&&result.quoteId&&!('error' in result))presentedQuoteIds.push(String(result.quoteId));
         if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=name==='quoteService'
           ?commercialToolReply(name,result,{firstAttention:firstQuote,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure})
           :commercialToolReply(name,result);
@@ -747,7 +756,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // Persist assistant message (with usage + model_used + tool calls)
     // Offer renderers already hide tiers. Preserve official payment details and names verbatim.
     if(cfg.sensesCommercial&&!commercialActionReply&&!contactActionReply)assistantText=publicCommercialText(assistantText);
-    await msgs.append(convId, "assistant", assistantText, {
+    const lastAssistantMessageId=await msgs.append(convId, "assistant", assistantText, {
       modelUsed: usedModelId,
       inputTokens,
       outputTokens,
@@ -756,6 +765,10 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         ? [{ toolName: "searchKb", input: { query: knowledge.query, automatic: true }, status: knowledge.result.status, resultCount: knowledge.result.results.length }, ...toolCallsMade,...catalogDiagnostics,...turnDiagnostics]
         : [...toolCallsMade,...catalogDiagnostics,...turnDiagnostics],
     });
+    if(presentedQuoteIds.length){
+      const commerceRepo=new CommerceRepo(this.env);
+      for(const quoteId of new Set(presentedQuoteIds))await commerceRepo.markPresented(quoteId,lastAssistantMessageId);
+    }
 
     // Update state for next turn
     this.setState({

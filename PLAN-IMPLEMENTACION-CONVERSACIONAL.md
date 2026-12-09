@@ -80,14 +80,14 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 **Prioridad: crítica antes de ampliar el cierre autónomo. Objetivo: que información, aceptación y pago no se confundan.**
 
-- [ ] Separar intención de recibir información, elección de servicio, aceptación de propuesta y solicitud de datos de pago.
-- [ ] Vincular las respuestas cortas a la pregunta pendiente y a la propuesta concreta; un “sí” a información no autoriza pago.
-- [ ] Mantener la propuesta vigente después de resolver dudas; no recotizar salvo cambio, vencimiento o presentación incompleta.
-- [ ] Registrar de forma estructurada qué propuesta e importes fueron presentados, evitando validar su presentación solo mediante búsqueda de números en texto.
-- [ ] Registrar el estado anterior/posterior y motivo de bloqueos comerciales para explicar incidentes como el intento de aceptación fallido.
-- [ ] Reutilizar datos administrativos confirmados y permitir correcciones incluso cuando el registro ya esté completo.
-- [ ] Mantener separados paciente y contacto; probar cambio de paciente y negativa a dar datos.
-- [ ] Preservar la distinción entre comprobante recibido, pago verificado y cita confirmada.
+- [X] Separar intención de recibir información, elección de servicio, aceptación de propuesta y solicitud de datos de pago.
+- [X] Vincular las respuestas cortas a la pregunta pendiente y a la propuesta concreta; un “sí” a información no autoriza pago.
+- [X] Mantener la propuesta vigente después de resolver dudas; no recotizar salvo cambio, vencimiento o presentación incompleta.
+- [X] Registrar de forma estructurada qué propuesta e importes fueron presentados, evitando validar su presentación solo mediante búsqueda de números en texto.
+- [X] Registrar el estado anterior/posterior y motivo de bloqueos comerciales para explicar incidentes como el intento de aceptación fallido.
+- [X] Reutilizar datos administrativos confirmados y permitir correcciones incluso cuando el registro ya esté completo.
+- [X] Mantener separados paciente y contacto; probar cambio de paciente y negativa a dar datos.
+- [X] Preservar la distinción entre comprobante recibido, pago verificado y cita confirmada.
 
 ### Validación de la fase
 

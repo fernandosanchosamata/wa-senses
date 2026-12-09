@@ -3,7 +3,7 @@ import type { Env } from '../env';
 import { SettingsRepo } from '../db/settings';
 import { audienceRequest, audienceStatus, type AudienceFields } from './audience';
 import { loadCatalogContext } from './catalog-context';
-import { isExplicitAcceptance, contextualPaymentRequest } from './acceptance';
+import { fallbackAcceptance, contextualPaymentRequest, contextualAcceptanceAllowed } from './acceptance';
 import type { ConversationUnderstanding } from './understanding';
 import { advice,adviceAudience,quoteAdvice,regular,normalize } from './advice';
 import { publicDescription } from './public-offers';
@@ -16,7 +16,8 @@ export interface Offer extends AudienceFields {
   conflict: number; valid_until: number | null; updated_at: number;
 }
 interface Quote { id: string; conversation_id: string; offer_id: string; offer_version: number;
-  snapshot: string; status: string; accepted_message_id: string | null; created_at: number; expires_at: number }
+  snapshot: string; status: string; accepted_message_id: string | null; presented_message_id?: string | null;
+  presented_at?: number | null; created_at: number; expires_at: number }
 export interface Payment { id: string; quote_id: string; conversation_id: string; amount_minor: number;
   currency: string; status: string; reference: string | null; verified_by: string | null; verified_at: number | null; created_at: number }
 export const money = (minor: number) => `S/ ${(minor / 100).toFixed(2)}`;
@@ -99,48 +100,67 @@ export class CommerceRepo {
     return {quoteId:id,...snapshot,category:'',modality:offer.modality,description:publicDescription(offer.description,offer.category),message:'Presenta brevemente el servicio, modalidad, total, adelanto y saldo y espera confirmación expresa del costo. El pago no confirma la cita.'};
   }
   async accept(conversationId: string, quoteId: string) {
-    if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]))return {error:'safety_handoff_pending'};
-    const q = await this.db.first<Quote>('SELECT * FROM commercial_quotes WHERE id=? AND conversation_id=?',[quoteId,conversationId]);
-    if (!q || q.expires_at <= Date.now()) return {error:'quote_not_available'};
+    const current = await this.db.first<Quote>('SELECT * FROM commercial_quotes WHERE id=? AND conversation_id=?',[quoteId,conversationId]);
+    const previousStatus = current?.status ?? null;
+    const block = async (reason: string, message?: string) => {
+      await this.recordEvent({conversationId,quoteId,type:'acceptance_blocked',reason,previousStatus});
+      return message?{error:reason,message}:{error:reason};
+    };
+    if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]))return block('safety_handoff_pending');
+    const q = current;
+    if (!q || q.expires_at <= Date.now()) return block('quote_not_available');
     const offer = await this.get(q.offer_id);
-    if(offer){const block=await quoteAdvice(this,conversationId,offer);if(block)return block;}
-    if(offer&&await this.eligibility(conversationId,offer)!=='confirmed')return {error:'audience_pending'};
-    if (!offer || economicBlock(offer) || offer.updated_at !== q.offer_version) return {error:'quote_changed'};
+    if(offer){const policyBlock=await quoteAdvice(this,conversationId,offer);if(policyBlock)return block(policyBlock.error,policyBlock.message);}
+    if(offer&&await this.eligibility(conversationId,offer)!=='confirmed')return block('audience_pending');
+    if (!offer || economicBlock(offer) || offer.updated_at !== q.offer_version) return block('quote_changed');
     const existing = await this.db.first<Payment>('SELECT * FROM commercial_payments WHERE quote_id=?',[q.id]);
     if (existing) {
       const instructions = (await new SettingsRepo(this.db).get('commercial_payment_instructions'))?.trim();
-      if (existing.status !== 'verified' && !instructions) return {error:'payment_instructions_missing'};
+      if (existing.status !== 'verified' && !instructions) return block('payment_instructions_missing');
       return {paymentId:existing.id,status:existing.status,amountMinor:existing.amount_minor,instructions};
     }
     const last = await this.db.first<{id:string;content:string;created_at:number}>("SELECT id,content,created_at FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
+    if(!last)return block('explicit_acceptance_required');
+    // The quote must still be the latest proposal. A replaced or newer proposal
+    // cannot be accepted by answering an older presentation.
+    const latestQuote=await this.db.first<{id:string}>('SELECT id FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',[conversationId]);
+    if(latestQuote?.id!==q.id)return block('quote_changed');
     const context=await this.db.first<{value:string|null}>("SELECT json_extract(metadata,'$.conversationUnderstanding') value FROM conversations WHERE id=?",[conversationId]);
     let understanding:ConversationUnderstanding|undefined;
     try{understanding=JSON.parse(context?.value??'null')??undefined;}catch{}
-    const currentUnderstanding=understanding?.messageId===last?.id?understanding:undefined;
-    const contextualRequest=!!last&&contextualPaymentRequest(currentUnderstanding,last.id,q.id);
-    const presented = await this.db.all<{content:string;tool_calls:string|null}>("SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? AND created_at<? ORDER BY created_at DESC,id DESC",[conversationId,q.created_at,last?.created_at ?? 0]);
-    // A "yes" after a different question (e.g. Junior information or package scope)
-    // must never accept a previously presented Senior proposal.
-    // A contextual payment request may follow a service question. The original
-    // quote must still have been presented, and must remain the latest proposal.
-    const latestQuote=await this.db.first<{id:string}>('SELECT id FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',[conversationId]);
-    const eligiblePresentations=contextualRequest?presented:presented.slice(0,1);
-    const presentedQuote=eligiblePresentations.find(message=>{
-      try{return JSON.parse(message.tool_calls??'[]').some((call:{toolName:string;quoteId?:string;input?:{offerId?:string}})=>call.toolName==='quoteService'&&(call.quoteId===q.id||(!call.quoteId&&call.input?.offerId===q.offer_id)));}catch{return false;}
-    });
-    const presentation = presentedQuote?.content ?? '';
-    const snap = JSON.parse(q.snapshot) as {name:string;category:string;priceMinor:number;advanceMinor:number};
-    const numbers = presentation.match(/\d+(?:[.,]\d{1,2})?/g)?.map(v => Math.round(Number(v.replace(',','.'))*100)) ?? [];
-    // Acceptance must follow a real assistant message presenting the economics,
-    // not a model-supplied boolean or the same user turn that requested a quote.
-    const normalized=(s:string)=>s.replace(/\s+/g,' ').trim().toLowerCase();
-    let presentedCalls:Array<{toolName:string;quoteId?:string;input?:{offerId?:string}}>=[];
-    try{presentedCalls=JSON.parse(presentedQuote?.tool_calls??'[]');}catch{}
-    const sameOffer=presentedCalls.some(c=>c.toolName==='quoteService'&&(c.quoteId===q.id||(!c.quoteId&&c.input?.offerId===q.offer_id)));
-    const accepts=contextualRequest||(!currentUnderstanding&&!!last&&isExplicitAcceptance(last.content));
-    if (!last || latestQuote?.id!==q.id || last.created_at <= q.created_at || !accepts || !sameOffer || !numbers.includes(snap.priceMinor) || !numbers.includes(snap.advanceMinor) || !numbers.includes(snap.priceMinor-snap.advanceMinor) || !normalized(presentation).includes(normalized(snap.name))) return {error:'explicit_acceptance_required',message:'Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.'};
+    const currentUnderstanding=understanding?.messageId===last.id?understanding:undefined;
+    const contextualRequest=contextualPaymentRequest(currentUnderstanding,last.id,q.id);
+    // A short answer belongs to the question the bot just asked. Without this
+    // gate, "sí" answering "¿Tienes alguna duda?" would release payment data.
+    const previousAssistant=await this.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') AND created_at<? ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId,last.created_at]);
+    const previousAssistantText=previousAssistant?.content??'';
+    const evidence=currentUnderstanding?.action?.evidence??last.content;
+    const accepts=contextualRequest
+      ? contextualAcceptanceAllowed(previousAssistantText,evidence)
+      : fallbackAcceptance(previousAssistantText,last.content);
+    if(!accepts)return block('explicit_acceptance_required','Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.');
+    const snap = JSON.parse(q.snapshot) as {name:string;category:string;priceMinor:number;advanceMinor:number;balanceMinor:number};
+    let presentationOk=false;
+    if(q.presented_message_id){
+      // Structured record: the quote knows which assistant message presented it.
+      const presentedMessage=await this.db.first<{id:string;role:string;created_at:number}>('SELECT id,role,created_at FROM messages WHERE id=? AND conversation_id=?',[q.presented_message_id,conversationId]);
+      presentationOk=!!presentedMessage&&presentedMessage.role!=='user'&&last.created_at>presentedMessage.created_at;
+    }else{
+      // Legacy quotes created before structured presentation tracking: keep the
+      // original evidence checks so in-flight conversations stay safe.
+      const presented = await this.db.all<{content:string;tool_calls:string|null}>("SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? AND created_at<? ORDER BY created_at DESC,id DESC",[conversationId,q.created_at,last.created_at]);
+      const eligiblePresentations=contextualRequest?presented:presented.slice(0,1);
+      const presentedQuote=eligiblePresentations.find(message=>{
+        try{return JSON.parse(message.tool_calls??'[]').some((call:{toolName:string;quoteId?:string;input?:{offerId?:string}})=>call.toolName==='quoteService'&&(call.quoteId===q.id||(!call.quoteId&&call.input?.offerId===q.offer_id)));}catch{return false;}
+      });
+      const presentation = presentedQuote?.content ?? '';
+      const numbers = presentation.match(/\d+(?:[.,]\d{1,2})?/g)?.map(v => Math.round(Number(v.replace(',','.'))*100)) ?? [];
+      const normalized=(s:string)=>s.replace(/\s+/g,' ').trim().toLowerCase();
+      presentationOk=!!presentedQuote&&last.created_at>q.created_at&&numbers.includes(snap.priceMinor)&&numbers.includes(snap.advanceMinor)&&numbers.includes(snap.priceMinor-snap.advanceMinor)&&normalized(presentation).includes(normalized(snap.name));
+    }
+    if(!presentationOk)return block('explicit_acceptance_required','Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.');
     const instructions = (await new SettingsRepo(this.db).get('commercial_payment_instructions'))?.trim();
-    if (!instructions) return {error:'payment_instructions_missing'};
+    if (!instructions) return block('payment_instructions_missing');
     const id = crypto.randomUUID(), now = Date.now();
     await this.env.DB.batch([
       this.env.DB.prepare("UPDATE commercial_quotes SET status='accepted',accepted_message_id=? WHERE id=? AND status='presented' AND expires_at>? AND EXISTS (SELECT 1 FROM commercial_offers o WHERE o.id=offer_id AND o.updated_at=offer_version AND o.active=1 AND o.conflict=0 AND (o.valid_until IS NULL OR o.valid_until>?))").bind(last.id,q.id,now,now),
@@ -148,9 +168,37 @@ export class CommerceRepo {
       this.env.DB.prepare("INSERT OR IGNORE INTO leads(id,conversation_id,contact,channel_user_id,intent,status,metadata,created_at,updated_at) SELECT 'quote:'||q.id,q.conversation_id,NULL,c.channel_user_id,'Propuesta aceptada','new',q.snapshot,?,? FROM commercial_quotes q JOIN conversations c ON c.id=q.conversation_id WHERE q.id=? AND q.status='accepted'").bind(now,now,q.id),
     ]);
     const payment = await this.db.first<Payment>('SELECT * FROM commercial_payments WHERE quote_id=?',[q.id]);
-    if(!payment)return {error:'quote_changed'};
+    if(!payment)return block('quote_changed');
+    await this.recordEvent({conversationId,quoteId,type:'quote_accepted',previousStatus:q.status,nextStatus:'accepted'});
     await refreshCommercialSummary(this.db,conversationId);
     return {paymentId:payment.id,status:payment.status,currency:'PEN',amountMinor:payment.amount_minor,instructions,message:'Pago pendiente. Solo Caja puede verificarlo. No hay cita confirmada.'};
+  }
+  /** Record that an assistant message actually presented this quote's amounts. */
+  async markPresented(quoteId: string, messageId: string): Promise<boolean> {
+    try{
+      const quote=await this.db.first<Quote>('SELECT * FROM commercial_quotes WHERE id=?',[quoteId]);
+      if(!quote||quote.status!=='presented')return false;
+      const message=await this.db.first<{content:string;created_at:number;role:string}>('SELECT content,created_at,role FROM messages WHERE id=? AND conversation_id=?',[messageId,quote.conversation_id]);
+      if(!message||message.role==='user')return false;
+      const snap=JSON.parse(quote.snapshot) as {name:string;priceMinor:number;advanceMinor:number;balanceMinor:number};
+      const numbers=message.content.match(/\d+(?:[.,]\d{1,2})?/g)?.map(v=>Math.round(Number(v.replace(',','.'))*100))??[];
+      const complete=numbers.includes(snap.priceMinor)&&numbers.includes(snap.advanceMinor)&&numbers.includes(snap.balanceMinor)&&normalize(message.content).includes(normalize(snap.name));
+      if(!complete)return false;
+      await this.db.run("UPDATE commercial_quotes SET presented_message_id=?,presented_at=? WHERE id=? AND status='presented'",[messageId,message.created_at,quoteId]);
+      return true;
+    }catch(error){
+      console.warn('[markPresented]',quoteId,error instanceof Error?error.message:String(error));
+      return false;
+    }
+  }
+  /** Structured trace of commercial decisions; never stores payment data. */
+  private async recordEvent(event:{conversationId:string;quoteId?:string|null;type:string;reason?:string|null;previousStatus?:string|null;nextStatus?:string|null;actor?:string|null}) {
+    try{
+      await this.db.run('INSERT INTO commercial_events(id,conversation_id,quote_id,type,reason,previous_status,next_status,actor,created_at) VALUES(?,?,?,?,?,?,?,?,?)',
+        [crypto.randomUUID(),event.conversationId,event.quoteId??null,event.type,event.reason??null,event.previousStatus??null,event.nextStatus??null,event.actor??null,Date.now()]);
+    }catch(error){
+      console.warn('[commercialEvent]',event.type,event.reason,error instanceof Error?error.message:String(error));
+    }
   }
   paymentStatus(conversationId: string, id: string) {
     return this.db.first<{id:string;status:string;amount_minor:number;currency:string}>('SELECT p.id,p.status,p.amount_minor,p.currency,c.status AS coordination_status,c.professional,c.appointment_at,c.appointment_zone FROM commercial_payments p LEFT JOIN commercial_coordination c ON c.payment_id=p.id WHERE p.id=? AND p.conversation_id=?',[id,conversationId]);

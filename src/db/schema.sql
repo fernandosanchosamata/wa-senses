@@ -28,10 +28,24 @@ CREATE TABLE IF NOT EXISTS commercial_quotes (
   snapshot TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'presented',
   accepted_message_id TEXT,
+  presented_message_id TEXT,
+  presented_at INTEGER,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_quotes_conversation ON commercial_quotes(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS commercial_events (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  quote_id TEXT,
+  type TEXT NOT NULL,
+  reason TEXT,
+  previous_status TEXT,
+  next_status TEXT,
+  actor TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_commercial_events_conversation ON commercial_events(conversation_id, created_at);
 CREATE TABLE IF NOT EXISTS commercial_payments (
   id TEXT PRIMARY KEY,
   quote_id TEXT NOT NULL UNIQUE,

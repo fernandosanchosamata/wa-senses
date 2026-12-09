@@ -62,6 +62,63 @@ function completeName(given:string|undefined,answer:string):string|undefined {
  return fullName(normalize(part).startsWith(normalize(given)+' ')?part:`${given} ${part}`);
 }
 
+const correctionCue=/\b(?:corrige|corregir|correcci[oó]n|en realidad|me equivoqu[eé]|est[aá] mal|el correcto|la correcta|mi nombre es|me llamo|mi apellido es|mis apellidos son|el paciente es|el nombre del paciente es|mi n[uú]mero es|mi tel[eé]fono es|mi whatsapp es|mi nuevo n[uú]mero es)\b/i;
+interface Correction { changes:Partial<Registration>; label:string; incomplete?:boolean }
+/** A completed registration can still be corrected; only this turn's facts count. */
+function correctionFrom(state:Registration,text:string,facts:ConversationUnderstanding['facts']|undefined,messageId:string|undefined):Correction|undefined {
+ if(!messageId||!correctionCue.test(text))return;
+ const current=(fact:{messageId?:string}|undefined)=>!!fact&&fact.messageId===messageId;
+ const trimmed=text.trim().replace(/^(?:ok[, ]+)?(?:en realidad|corrige(?:lo)?|correcci[oó]n[:,]?|me equivoqu[eé][,:]?|perd[oó]n[:,]?)\s*[,:]?\s+/i,'').trim();
+ const patientRename=trimmed.match(/^(?:el nombre (?:correcto )?(?:del paciente )?es|el paciente (?:se llama|es)|me llamo)\s+(.+)$/iu);
+ const contactRename=trimmed.match(/^(?:mi nombre (?:correcto )?es|me llamo)\s+(.+)$/iu);
+ if(patientRename){
+  const full=fullName(patientRename[1]);
+  if(full)return {changes:{patientName:full},label:'el nombre del paciente'};
+  const given=namePart(patientRename[1]);
+  if(given)return {changes:{patientGivenName:given,patientName:undefined},label:'el nombre del paciente',incomplete:true};
+ }
+ if(contactRename){
+  const value=contactRename[1].replace(/[.!]+$/,'').trim();
+  const full=fullName(value);
+  if(state.recipient==='self'){
+   if(full)return {changes:{patientName:full,contactName:full},label:'tu nombre'};
+   const given=namePart(value);
+   if(given)return {changes:{patientGivenName:given,patientName:undefined,contactName:undefined},label:'tu nombre',incomplete:true};
+  }else{
+   if(full)return {changes:{contactName:full},label:'tu nombre de contacto'};
+   const given=namePart(value);
+   if(given)return {changes:{contactGivenName:given,contactName:undefined},label:'tu nombre de contacto',incomplete:true};
+  }
+ }
+ if(current(facts?.patientGivenName)||current(facts?.patientSurname)){
+  const given=current(facts?.patientGivenName)?facts!.patientGivenName!.value:undefined;
+  const surname=current(facts?.patientSurname)?facts!.patientSurname!.value:undefined;
+  if(given&&surname){const full=fullName(`${given} ${surname}`);if(full)return {changes:{patientName:full,patientGivenName:given},label:'el nombre del paciente'};}
+  if(given&&namePart(given))return {changes:{patientGivenName:given,patientName:undefined},label:'el nombre del paciente',incomplete:true};
+ }
+ if(current(facts?.contactGivenName)||current(facts?.contactSurname)){
+  const given=current(facts?.contactGivenName)?facts!.contactGivenName!.value:undefined;
+  const surname=current(facts?.contactSurname)?facts!.contactSurname!.value:undefined;
+  if(given&&surname){const full=fullName(`${given} ${surname}`);if(full)return {changes:{contactName:full,contactGivenName:given},label:'tu nombre de contacto'};}
+  if(given&&namePart(given))return {changes:{contactGivenName:given,contactName:undefined},label:'tu nombre de contacto',incomplete:true};
+ }
+ const resurname=trimmed.match(/^(?:mi apellido es|mis apellidos son|el apellido (?:del paciente|correcto) es)\s+(.+)$/iu);
+ if(resurname){
+  const part=namePart(resurname[1]);
+  if(part){
+   const patient=state.recipient!=='other';
+   const base=patient?state.patientGivenName:state.contactGivenName;
+   const full=completeName(base,part);
+   return patient
+    ?{changes:full?{patientName:full}:{patientGivenName:part,patientName:undefined},label:'el apellido del paciente',incomplete:!full}
+    :{changes:full?{contactName:full}:{contactGivenName:part,contactName:undefined},label:'tu apellido de contacto',incomplete:!full};
+  }
+ }
+ const rephone=trimmed.match(/^(?:mi (?:nuevo |correcto )?(?:n[uú]mero|tel[eé]fono|whatsapp) es)\s+(.+)$/iu);
+ if(rephone){const phone=validPhone(rephone[1]);if(phone)return {changes:{contact:phone,contactConfirmed:true},label:'el número de contacto'};}
+ if(current(facts?.contactPhone)){const phone=validPhone(facts!.contactPhone!.value);if(phone)return {changes:{contact:phone,contactConfirmed:true},label:'el número de contacto'};}
+ if(current(facts?.relationship)&&state.recipient==='other')return {changes:{relationship:facts!.relationship!.value},label:'el parentesco'};
+}
 /** Patient identity belongs to the quote, not to the sender's profile name. */
 export async function registrationTurn(db:Db,conversationId:string,text:string,start=false):Promise<string|undefined>{
  const q=await db.first<{id:string}>("SELECT id FROM commercial_quotes q WHERE conversation_id=? AND status='accepted' AND NOT EXISTS(SELECT 1 FROM commercial_quotes newer WHERE newer.conversation_id=q.conversation_id AND newer.created_at>q.created_at) ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
@@ -70,7 +127,6 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row?.metadata??'{}');}catch{/* Legacy metadata. */}
  const saved=metadata.commercialRegistration as Registration|undefined;
  let state:Registration=saved?.quoteId===q.id?{...saved}:{quoteId:q.id};
- if(state.done)return;
  // Restore only the patient/contact of this exact proposal, not another lead.
  const lead=await db.first<{name:string|null;metadata:string|null}>("SELECT name,metadata FROM leads WHERE id=? AND conversation_id=?",[`quote:${q.id}`,conversationId]);
  let leadData:Record<string,unknown>={};try{leadData=JSON.parse(lead?.metadata??'{}');}catch{}
@@ -109,6 +165,27 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  const patientSurname=facts?.patientSurname?.value;
  if(patientGiven&&namePart(patientGiven))state.patientGivenName=patientGiven;
  if(patientGiven&&patientSurname)state.patientName=fullName(`${patientGiven} ${patientSurname}`)??state.patientName;
+ // A different patient must not inherit the previous patient's names or relationship.
+ const subjectFact=facts?.patientSubject;
+ if(subjectFact&&subjectFact.messageId===latest?.id){
+  const next=subjectFact.value==='self'?'self':'other';
+  if(state.recipient&&state.recipient!==next){
+   delete state.patientName;delete state.patientGivenName;delete state.relationship;state.done=false;
+  }
+  state.recipient=next;
+ }
+ // Corrections are still possible after the registration is complete.
+ if(state.done&&!state.declined){
+  const correction=correctionFrom(state,text,facts,latest?.id);
+  if(!correction)return;
+  Object.assign(state,correction.changes);
+  if(state.recipient==='self'&&state.patientName)state.contactName=state.patientName;
+  if(!correction.incomplete){
+   await save(db,conversationId,state);
+   return `Listo 💙. Corregí ${correction.label}. Si hay otro dato por ajustar, dímelo.`;
+  }
+  state.done=false;
+ }
  // Reuse only an explicit self/third-party statement, never infer identity from age.
  if(!state.recipient){
   const subject=(metadata.commercialAdvice as {patientSubject?:string}|undefined)?.patientSubject;
