@@ -59,22 +59,22 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 **Prioridad: alta y necesaria. Objetivo: mejorar la comprensión y confianza en la recomendación.**
 
-- [ ] Definir y revisar una descripción pública aprobada de la Consulta o sesión regular: finalidad, modalidad e inclusiones confirmadas, sin categorías internas ni promesas clínicas.
-- [ ] Incorporar esa explicación breve en la respuesta automática de primera recomendación; no depender únicamente de instrucciones al LLM.
-- [ ] Presentar en orden: conexión con la solicitud → servicio y finalidad → modalidad → precio, adelanto y saldo → cierre contextual opcional.
-- [ ] Mantener todos los importes y condiciones variables vinculados al catálogo vigente, sin copiarlos como constantes al prompt.
-- [ ] Responder de manera breve a quien pide directamente el precio, sin ocultarlo detrás de preguntas innecesarias.
-- [ ] No imponer la consulta regular a quien solicita otra prestación específica habilitada; no presentarla como indicación clínica obligatoria.
-- [ ] Revisar las instrucciones contradictorias de cierres para que no se ofrezca el pago repetidamente.
+- [X] Definir y revisar una descripción pública aprobada de la Consulta o sesión regular: finalidad, modalidad e inclusiones confirmadas, sin categorías internas ni promesas clínicas.
+- [X] Incorporar esa explicación breve en la respuesta automática de primera recomendación; no depender únicamente de instrucciones al LLM.
+- [X] Presentar en orden: conexión con la solicitud → servicio y finalidad → modalidad → precio, adelanto y saldo → cierre contextual opcional.
+- [X] Mantener todos los importes y condiciones variables vinculados al catálogo vigente, sin copiarlos como constantes al prompt.
+- [X] Responder de manera breve a quien pide directamente el precio, sin ocultarlo detrás de preguntas innecesarias.
+- [X] No imponer la consulta regular a quien solicita otra prestación específica habilitada; no presentarla como indicación clínica obligatoria.
+- [X] Revisar las instrucciones contradictorias de cierres para que no se ofrezca el pago repetidamente.
 
 ### Validación de la fase
 
-- [ ] En una primera atención, el usuario entiende qué servicio se ofrece y para qué sirve antes de leer el importe.
-- [ ] No aparecen Junior/Senior/Máster, duración inventada ni beneficios no respaldados.
-- [ ] Catálogo cambiado o no disponible produce una respuesta correcta, sin inventar precio ni modalidad.
-- [ ] El usuario aprobó el estilo, extensión y explicación y **validó esta fase**.
+- [X] En una primera atención, el usuario entiende qué servicio se ofrece y para qué sirve antes de leer el importe.
+- [X] No aparecen Junior/Senior/Máster, duración inventada ni beneficios no respaldados.
+- [X] Catálogo cambiado o no disponible produce una respuesta correcta, sin inventar precio ni modalidad.
+- [X] El usuario aprobó el estilo, extensión y explicación y **validó esta fase**.
 
-**Fecha de validación:** __________ **Observaciones:** __________
+**Fecha de validación:** 9 de diciembre de 2026 **Observaciones:** El usuario validó la Fase 3 y autorizó continuar con la Fase 4. Reporte en `docs/fase-3-reporte.md`; implementación en el commit `75da5c7`, ya incluida en el despliegue del 8 de diciembre.
 
 ## Fase 4 — Aceptación contextual y continuidad del registro
 
