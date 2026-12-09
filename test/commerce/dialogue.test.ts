@@ -2,14 +2,20 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vites
 import { createTestMiniflare } from '../helpers/miniflareSetup';
 import { CommerceRepo, type Offer } from '../../src/commerce/repo';
 import { ConversationsRepo } from '../../src/db/conversations';
+import { MessagesRepo } from '../../src/db/messages';
 import {
   advice,
+  bindPendingAnswer,
   explicitPriceConcern,
   firstAttentionStep,
   isConcreteQuestion,
   quoteAdvice,
+  recipientClarification,
+  recipientQuestion,
+  recipientStep,
   saveAdvice,
   validPriceConcernFact,
+  visitQuestionFor,
 } from '../../src/commerce/advice';
 import type { ConversationUnderstanding } from '../../src/commerce/understanding';
 import type { Env } from '../../src/env';
@@ -113,6 +119,124 @@ function informationUnderstanding(text: string): ConversationUnderstanding {
     facts: {},
   } as ConversationUnderstanding;
 }
+
+describe('Respuestas cortas cuando el intérprete no está disponible', () => {
+  it('une un «si» a la pregunta de destinatario y evita repetirla', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await messages.append(conv, 'assistant', '¿La atención sería para ti? 😊');
+    await messages.append(conv, 'user', 'si');
+    const state = await bindPendingAnswer(repo.db, conv, 'si', {
+      pendingQuery: 'consulta sesion regular senior',
+    });
+    expect(state.patientSubject).toBe('self');
+  });
+
+  it('une un «no» a la pregunta de destinatario sin asumir que es para la persona que escribe', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await messages.append(conv, 'assistant', '¿La atención sería para ti? 😊');
+    await messages.append(conv, 'user', 'no');
+    const state = await bindPendingAnswer(repo.db, conv, 'no', {});
+    expect(state.patientSubject).toBe('other');
+  });
+
+  it('une «es la primera vez» a la pregunta de antecedentes', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await messages.append(conv, 'assistant', '¿Ya has recibido atención en SENSES o sería tu primera consulta? 😊');
+    await messages.append(conv, 'user', 'es la primera vez');
+    const state = await bindPendingAnswer(repo.db, conv, 'es la primera vez', {
+      patientSubject: 'self',
+      pendingQuery: 'consulta sesion regular senior',
+    });
+    expect(state.visit).toBe('new');
+  });
+
+  it('reconoce variantes y errores de escritura de la respuesta al destinatario', async () => {
+    for (const [answer, expected] of [
+      ['sii', 'self'],
+      ['siiii', 'self'],
+      ['sip', 'self'],
+      ['claro', 'self'],
+      ['obvio', 'self'],
+      ['ok', 'self'],
+      ['aja', 'self'],
+      ['si, para mi', 'self'],
+      ['mi hijo', 'hijo'],
+      ['nooo', 'other'],
+      ['nop', 'other'],
+      ['para otra persona', 'other'],
+    ] as const) {
+      const messages = new MessagesRepo(repo.db);
+      await messages.append(conv, 'assistant', '¿La atención sería para ti? 😊');
+      const state = await bindPendingAnswer(repo.db, conv, answer, {});
+      expect(state.patientSubject, answer).toBe(expected);
+    }
+  });
+
+  it('reconoce variantes de primera vez y de atención previa', async () => {
+    for (const [answer, expected] of [
+      ['primera vez', 'new'],
+      ['es mi primera vez', 'new'],
+      ['nooo', 'new'],
+      ['nunca', 'new'],
+      ['sii', 'returning'],
+      ['sip', 'returning'],
+      ['claro', 'returning'],
+      ['ya me atendí', 'returning'],
+      ['ya fui', 'returning'],
+    ] as const) {
+      const messages = new MessagesRepo(repo.db);
+      await messages.append(conv, 'assistant', '¿Ya has recibido atención en SENSES o sería tu primera consulta? 😊');
+      const state = await bindPendingAnswer(repo.db, conv, answer, { patientSubject: 'self' });
+      expect(state.visit, answer).toBe(expected);
+    }
+  });
+
+  it('no interpreta un «si» que no responde a una pregunta del bot', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await messages.append(conv, 'assistant', 'La consulta regular cuesta S/ 90.00.');
+    await messages.append(conv, 'user', 'si');
+    const state = await bindPendingAnswer(repo.db, conv, 'si', {});
+    expect(state.patientSubject).toBeUndefined();
+    expect(state.visit).toBeUndefined();
+  });
+});
+
+describe('Pregunta de destinatario sin bucle', () => {
+  it('pregunta una vez, reformula como elección y luego continúa con un supuesto explícito', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await saveAdvice(repo.db, conv, {});
+    const state = await advice(repo.db, conv);
+
+    const first = await recipientStep(repo.db, conv, state);
+    expect(first).toEqual({ question: recipientQuestion, reason: 'recipient_missing' });
+
+    await messages.append(conv, 'assistant', first.question!);
+    await messages.append(conv, 'user', 'mmm no sé');
+    const second = await recipientStep(repo.db, conv, state);
+    expect(second).toEqual({ question: recipientClarification, reason: 'recipient_clarification' });
+
+    await messages.append(conv, 'assistant', second.question!);
+    await messages.append(conv, 'user', 'bueno');
+    const third = await recipientStep(repo.db, conv, state);
+    expect(third).toEqual({ reason: 'recipient_assumed' });
+    expect((await advice(repo.db, conv)).patientSubject).toBe('self');
+  });
+
+  it('primera atención no repite la pregunta de destinatario ya formulada', async () => {
+    const messages = new MessagesRepo(repo.db);
+    await saveAdvice(repo.db, conv, {});
+    await messages.append(conv, 'assistant', '¿La atención sería para ti? 😊');
+    await messages.append(conv, 'user', 'quisiera una consulta');
+    const state = await advice(repo.db, conv);
+    const step = await firstAttentionStep(repo.db, conv, 'quisiera una consulta', state);
+    expect(step?.reason).toBe('recipient_clarification');
+    expect(step?.question).not.toBe(recipientQuestion);
+  });
+
+  it('un destinatario no reconocido nunca vuelve a la pregunta inicial', () => {
+    expect(visitQuestionFor({ patientSubject: 'esposo' })).not.toBe(recipientQuestion);
+  });
+});
 
 describe('Precio solicitado directamente', () => {
   it('cotiza la consulta regular sin pedir permiso ni agregar preguntas innecesarias', async () => {

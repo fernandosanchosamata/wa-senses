@@ -5,6 +5,18 @@ import { publicDescription } from './public-offers';
 import type { ConversationUnderstanding } from './understanding';
 
 export const normalize = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+/** Collapse repeated letters so "sii", "siiii" or "nooo" match their base answer. */
+const collapseRepeats = (s:string) => s.replace(/(.)\1{1,}/g,'$1');
+const compactAnswer = (text:string) => collapseRepeats(normalize(text).replace(/[.!?¿¡,;:]/g,'').replace(/\s+/g,' ').trim());
+const affirmativeAnswer=/^(?:si|sip|sipi|sep|simon|simo|sisas|ok|oks|okay|oki|okis|claro|correcto|asi|asi es|eso es|exacto|por supuesto|de una|dale|va|ya|perfecto|listo|afirmativo|aja|obvio|seguro|yes|yeah|yep|si claro|claro que si|si por favor|si para mi|si es para mi|si soy yo|para mi|es para mi|soy yo|yo|conmigo|a mi|si senor|si senora)$/;
+const negativeAnswer=/^(?:no|nop|nope|nel|para nada|no para nada|no es para mi|es para otra persona|para otra persona|otra persona|no gracias|no por favor|no senor|no senora)$/;
+const relativeAnswer=/^(?:es )?(?:para )?(?:mi |la )?(hijo|hija|pareja|madre|padre|hermano|hermana)$/;
+/** Yes/no de una respuesta corta, tolerante a mayúsculas, tildes y letras repetidas ("sii"). */
+export const shortAnswerKind=(text:string):'yes'|'no'|undefined=>{
+ const answer=compactAnswer(text);
+ if(affirmativeAnswer.test(answer))return 'yes';
+ if(negativeAnswer.test(answer))return 'no';
+};
 export const regular = (o:Pick<Offer,'name'>) => normalize(o.name)==='consulta o sesion regular';
 export const askDoubtPrompt='Claro 😊. ¿Qué te gustaría aclarar?';
 export const doubtsClearedPrompt='Perfecto 💙. Si más adelante surge otra duda, puedes escribirme por aquí.';
@@ -44,9 +56,9 @@ export function subjectIn(s:string):string|undefined {
  if(/\bpara mi(?: mism[oa])?(?:\s*$|\s*[,;.!]|\s+(?:presencial|virtual|ya te (?:dije|habia dicho))\b)/.test(s))return 'self';
 }
 function visitAnswer(text:string):Advice['visit'] {
- const s=normalize(text).replace(/[.!]/g,'').trim();
- if(/^(?:(?:es|seria) )?(?:(?:mi|su|la) )?primera(?: vez| consulta| atencion)?$/.test(s)||/^(?:no|nunca|no nunca)$/.test(s))return 'new';
- if(/^(?:si|si ya|ya me atendi|ya recib[ií] atencion)$/.test(s))return 'returning';
+ const s=compactAnswer(text);
+ if(/^(?:(?:es|seria) )?(?:(?:mi|su|la) )?primera(?: vez| consulta| atencion)?$/.test(s)||/^(?:no|nunca|no nunca|jamas|todavia no|aun no|aun no he ido)$/.test(s))return 'new';
+ if(/^(?:si|si ya|ya me atendi|ya recib[ií] atencion|ya fui|ya he ido|ya recibio atencion|si claro|claro|por supuesto|sip)$/.test(s))return 'returning';
 }
 async function recoverVisit(db:Db,id:string):Promise<Advice['visit']>{
  const rows=await db.all<{role:string;content:string}>("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 40",[id]);
@@ -78,12 +90,59 @@ export function adviceFromMetadata(metadata:string|null|undefined):Advice {
 export async function saveAdvice(db:Db,id:string,state:Advice) {
   await db.run("UPDATE conversations SET metadata=json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,'$.commercialAdvice',json(?)) WHERE id=?",[JSON.stringify(state),id]);
 }
+/**
+ * A short yes/no answer to the bot's own immediately previous question has a
+ * deterministic meaning. This must not depend on the LLM interpreter: if the
+ * interpreter is unavailable, a bare "si" would otherwise make the bot ask the
+ * same question again.
+ */
+export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice):Promise<Advice>{
+ const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
+ if(!previous)return state;
+ const answer=compactAnswer(text);
+ let changed=false;
+ if(!state.patientSubject&&(asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
+  const kind=shortAnswerKind(text);
+  const relative=answer.match(/para mi (hijo|hija|pareja|madre|padre|hermano|hermana)\b/)??answer.match(relativeAnswer);
+  if(kind==='yes'&&!/\botra persona\b/.test(answer)){state.patientSubject='self';changed=true;}
+  else if(kind==='no'||/\botra persona\b/.test(answer)){state.patientSubject='other';changed=true;}
+  else if(relative){state.patientSubject=relative[1];changed=true;}
+ }
+ if(!state.visit&&asksVisit(previous.content)){
+  const visit=visitAnswer(text);
+  if(visit){state.visit=visit;changed=true;}
+ }
+ if(changed)await saveAdvice(db,id,state);
+ return state;
+}
 export const visitQuestion='¿Ya has recibido atención en SENSES o sería tu primera consulta? 😊';
+export const recipientQuestion='¿La atención sería para ti? 😊';
+export const recipientClarification='Para confirmar: ¿la atención es para ti o para otra persona? 😊';
+const asksRecipientQuestion=(text:string)=>normalize(text).includes('la atencion seria para ti');
+const asksRecipientChoice=(text:string)=>normalize(text).includes('la atencion es para ti o para otra persona');
 export function visitQuestionFor(state:Advice):string {
-  if(state.patientSubject==='self')return visitQuestion;
-  const relatives:Record<string,string>={hijo:'tu hijo',hija:'tu hija',pareja:'tu pareja',madre:'tu madre',padre:'tu padre',hermano:'tu hermano',hermana:'tu hermana'};
-  const relative=relatives[state.patientSubject??''];
-  return relative?`¿${relative.charAt(0).toUpperCase()+relative.slice(1)} ya ha recibido atención en SENSES o sería su primera consulta? 😊`:state.patientSubject==='other'?'¿La persona que recibirá la atención ya se atendió en SENSES o sería su primera consulta? 😊':'¿La atención sería para ti? 😊';
+ if(state.patientSubject==='self')return visitQuestion;
+ const relatives:Record<string,string>={hijo:'tu hijo',hija:'tu hija',pareja:'tu pareja',madre:'tu madre',padre:'tu padre',hermano:'tu hermano',hermana:'tu hermana'};
+ const relative=relatives[state.patientSubject??''];
+ if(relative)return `¿${relative.charAt(0).toUpperCase()+relative.slice(1)} ya ha recibido atención en SENSES o sería su primera consulta? 😊`;
+ // Un sujeto presente pero no reconocido nunca debe devolver la pregunta de destinatario:
+ // ese era el bucle observado en producción.
+ return state.patientSubject?'¿La persona que recibirá la atención ya se atendió en SENSES o sería su primera consulta? 😊':recipientQuestion;
+}
+/**
+ * Pregunta para quién es la atención sin repetir nunca el mismo texto:
+ * el primer intento pregunta directo, el segundo reformula como elección y el
+ * tercero continúa con un supuesto explícito y recuperable para no estancarse.
+ */
+export async function recipientStep(db:Db,id:string,state:Advice):Promise<{question?:string;reason:string}>{
+ if(state.patientSubject)return {reason:'recipient_known'};
+ const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
+ const content=previous?.content??'';
+ if(asksRecipientChoice(content)){
+  state.patientSubject='self';await saveAdvice(db,id,state);
+  return {reason:'recipient_assumed'};
+ }
+ return asksRecipientQuestion(content)?{question:recipientClarification,reason:'recipient_clarification'}:{question:recipientQuestion,reason:'recipient_missing'};
 }
 
 /** Advance only a request for care or an answer to a pending commercial question. */
@@ -115,13 +174,16 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  if(understanding?.action&&understanding.action.kind!=='none')return null;
  if(!understanding&&(/[?¿]/.test(s)||/\b(explica|explicame|como|donde|horario|incluye|consiste|humano|asesor|cancelar|reprogramar|paquete|pareja|familiar)\b/.test(s)))return null;
  const request=/\b(?:quiero|necesito|busco|quisiera)\b.{0,60}\b(?:atencion|consulta|sesion|ansiedad|depresion|terapia)\b/.test(s)||/\b(?:atencion para|para depresion|para ansiedad)\b/.test(s);
- const answer=!!state.pendingQuery&&(/^(?:si|no|(?:es |seria )?(?:mi |la )?primera(?: vez| consulta| atencion)?|para mi|es para mi|son para mi|para mi (?:hijo|hija)|no se)[.!\s]*$/.test(s));
+ const answer=!!state.pendingQuery&&(shortAnswerKind(text)!==undefined||/^(?:(?:es |seria )?(?:mi |la )?primera(?: vez| consulta| atencion)?|son para mi|para mi (?:hijo|hija)|no se)[.!\s]*$/.test(compactAnswer(text)));
  const contextualAnswer=understanding?.intent==='care_request'||(understanding?.intent==='answer'&&['recipient','visit'].includes(understanding.answeredField));
  if(understanding?!contextualAnswer:!request&&!answer&&!subjectIn(s))return null;
  if(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))return null;
  state.pendingQuery='consulta sesion regular senior';
  await saveAdvice(db,id,state);
- if(!state.patientSubject)return {question:'¿La atención sería para ti? 😊',reason:'recipient_missing'};
+ if(!state.patientSubject){
+  const recipient=await recipientStep(db,id,state);
+  if(recipient.question)return {question:recipient.question,reason:recipient.reason};
+ }
  if(!state.visit&&!state.unsure)return {question:visitQuestionFor(state),reason:'visit_missing'};
  return {query:state.pendingQuery,reason:'ready_for_quote'};
 }
@@ -196,7 +258,8 @@ export async function recommend(repo:CommerceRepo,id:string,query:string) {
   if(!state.unsure&&explicitPackage)return {query,state,category};
   if(!state.visit && !state.juniorRequested&&!state.unsure){
     state.askedVisit=true;state.pendingQuery=query;await saveAdvice(repo.db,id,state);
-    return {query,state,message:visitQuestionFor(state)};
+    const recipient=await recipientStep(repo.db,id,state);
+    return recipient.question?{query,state,message:recipient.question}:{query:'consulta sesion regular',state,category};
   }
   return {query:'consulta sesion regular',state,category};
 }
@@ -223,7 +286,7 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
     if(normalize(offer.category)==='senior'){
       if(state.visit||state.unsure)return null;
       state.askedVisit=true;state.pendingQuery='consulta sesion regular senior';await saveAdvice(repo.db,id,state);
-      return {error:'visit_required',message:visitQuestionFor(state)};
+      return {error:'visit_required',message:(await recipientStep(repo.db,id,state)).question??visitQuestionFor(state)};
     }
     if(tier==='junior'&&state.juniorRequested)return state.age===undefined&&(offer.age_min!=null||offer.age_max!=null)?{error:'patient_age_required',message:'¿Qué edad tiene el paciente? Así puedo comprobar si la consulta de menor precio corresponde a su edad.'}:null;
     if(tier==='master'&&state.specializationRequested)return null;
@@ -238,7 +301,9 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
   }
   if(!requested&&state.understandingOfferId!==offer.id){
     state.pendingQuery='consulta sesion regular senior';state.askedVisit=!state.visit;await saveAdvice(repo.db,id,state);
-    return {error:'first_consultation_required',message:state.visit?'Como primera opción, podemos revisar la Consulta o sesión regular. ¿Quieres que te presente la propuesta? 😊':`Como primera opción, podemos revisar la Consulta o sesión regular. ${visitQuestionFor(state)}`};
+    if(state.visit)return {error:'first_consultation_required',message:'Como primera opción, podemos revisar la Consulta o sesión regular. ¿Quieres que te presente la propuesta? 😊'};
+    const recipient=await recipientStep(repo.db,id,state);
+    return {error:'first_consultation_required',message:`Como primera opción, podemos revisar la Consulta o sesión regular. ${recipient.question??visitQuestionFor(state)}`};
   }
   state.understandingOfferId=offer.id;await saveAdvice(repo.db,id,state);
   return {error:'package_understanding_required',message:`${offer.name}\n${publicDescription(offer.description,offer.category)}${offer.sessions?`\nIncluye ${offer.sessions} sesiones.`:''}\n¿Conoces en qué consiste este servicio y deseas contratarlo directamente? Si no tienes claro qué necesitas, podemos comenzar con la Consulta o sesión regular.`};

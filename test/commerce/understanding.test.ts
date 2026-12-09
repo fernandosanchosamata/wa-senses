@@ -133,4 +133,25 @@ describe('Interpretación — validación semántica de la evidencia', () => {
     const result = await understandConversation(env, db, conv, await advice(db, conv), {});
     expect(result.understanding?.action?.kind).toBe('none');
   });
+
+  it('entiende «Siii» como confirmación del destinatario aunque el modelo no devuelva el hecho', async () => {
+    const messages = new MessagesRepo(db);
+    await messages.append(conv, 'assistant', '¿La atención sería para ti? 😊');
+    messageId = await messages.append(conv, 'user', 'Siii');
+    generateObjectMock.mockResolvedValue(interpretation({ intent: 'other' }));
+
+    const result = await understandConversation(env, db, conv, await advice(db, conv), {});
+    expect(result.state.patientSubject).toBe('self');
+    expect(result.understanding?.answeredField).toBe('recipient');
+  });
+
+  it('entiende la respuesta a la pregunta reformulada y respeta un «no»', async () => {
+    const messages = new MessagesRepo(db);
+    await messages.append(conv, 'assistant', 'Para confirmar: ¿la atención es para ti o para otra persona? 😊');
+    messageId = await messages.append(conv, 'user', 'No, es para otra persona');
+    generateObjectMock.mockResolvedValue(interpretation({ intent: 'other' }));
+
+    const result = await understandConversation(env, db, conv, await advice(db, conv), {});
+    expect(result.state.patientSubject).toBe('other');
+  });
 });

@@ -4,7 +4,7 @@ import { Db } from '../db/client';
 import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
-import { saveAdvice, isConcreteQuestion, validPriceConcernFact, type Advice } from './advice';
+import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, type Advice } from './advice';
 
 const factFields = z.enum(['patientSubject', 'visit', 'contactGivenName', 'contactSurname',
   'patientGivenName', 'patientSurname', 'priceConcern', 'specializationRequested', 'unsure', 'contactConfirmed', 'relationship', 'contactPhone', 'registrationDeferred', 'declined', 'age', 'audience']);
@@ -149,11 +149,15 @@ export async function understandConversation(
       result.object.clarification=null;
       result.object.action={kind:normalizedAnswer.startsWith('si')?'ask_doubt':'doubts_cleared',targetId:null,query:null,evidence:latest.content,confidence:'high'};
     }
-    if(/¿?la atencion seria para ti\?/.test(priorQuestion)&&/^(si|si por favor|correcto|no)$/.test(normalizedAnswer)){
-      facts.patientSubject={field:'patientSubject',value:normalizedAnswer==='no'?'other':'self',messageId:latest.id,evidence:latest.content,confidence:'high'};
-      result.object.intent='answer';result.object.answeredField='recipient';
-      result.object.clarification=null;
-      result.object.action.kind='none';
+    if(/la atencion (?:seria para ti|es para ti o para otra persona)\?/.test(priorQuestion)){
+      const kind=shortAnswerKind(latest.content);
+      const anotherPerson=/\botra persona\b/.test(normalizedAnswer);
+      if(kind||anotherPerson){
+        facts.patientSubject={field:'patientSubject',value:kind==='no'||anotherPerson?'other':'self',messageId:latest.id,evidence:latest.content,confidence:'high'};
+        result.object.intent='answer';result.object.answeredField='recipient';
+        result.object.clarification=null;
+        result.object.action.kind='none';
+      }
     }
     const subject = facts.patientSubject?.value;
     if (subject && ['self', 'other', 'hijo', 'hija', 'pareja', 'madre', 'padre', 'hermano', 'hermana'].includes(subject)) {

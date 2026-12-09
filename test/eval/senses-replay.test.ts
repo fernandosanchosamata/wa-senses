@@ -271,6 +271,53 @@ describe("Replay del incidente SENSES — bucle de dudas", () => {
   );
 });
 
+describe("Replay del incidente SENSES — respuestas cortas sin intérprete", () => {
+  it(
+    "un «si» en la pregunta de destinatario no repite la misma pregunta",
+    async () => {
+      const sc = await createSensesScenario({ channelUserId: "recipient-loop" });
+      try {
+        await runScenarioTurn(sc, "hola");
+        const askRecipient = await runScenarioTurn(sc, "quiero consulta para depresion");
+        expect(askRecipient.reply).toContain("atención sería para ti");
+
+        // Sin interpretación disponible: el mock devuelve solo el estado, como
+        // ocurre cuando el proveedor del cerebro falla. La respuesta corta debe
+        // seguir avanzando y no repetir la pregunta.
+        const yes = await runScenarioTurn(sc, "si");
+        expect(yes.reply).not.toContain("atención sería para ti");
+        expect(yes.reply).toContain("primera consulta");
+
+        const visit = await runScenarioTurn(sc, "es la primera vez");
+        expect(visit.reply).toContain("S/ 90.00");
+        expect(visit.reply).toMatch(/conversar|orientaci[oó]n/i);
+      } finally {
+        await sc.dispose();
+      }
+    },
+    180_000,
+  );
+
+  it(
+    "un «siii» mal escrito también avanza sin repetir la pregunta",
+    async () => {
+      const sc = await createSensesScenario({ channelUserId: "recipient-typo" });
+      try {
+        await runScenarioTurn(sc, "hola");
+        const askRecipient = await runScenarioTurn(sc, "quiero consulta para depresion");
+        expect(askRecipient.reply).toContain("atención sería para ti");
+
+        const yes = await runScenarioTurn(sc, "siii");
+        expect(yes.reply).not.toContain("atención sería para ti");
+        expect(yes.reply).toContain("primera consulta");
+      } finally {
+        await sc.dispose();
+      }
+    },
+    180_000,
+  );
+});
+
 describe("Replay del incidente SENSES — claridad y tono", () => {
   it("turno 4 explica el servicio antes de presentar el precio", () => {
     const reply = turn(4).reply;

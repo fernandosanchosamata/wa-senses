@@ -23,7 +23,7 @@ import { commercialToolReply, catalogReply } from "./commerce/replies";
 import { contextualCatalogRequest, loadCatalogContext, currentCatalogFacts, cancelsCatalog } from './commerce/catalog-context';
 import { selectedOffer } from './commerce/selection';
 import { isExplicitAcceptance, contextualPaymentRequest } from './commerce/acceptance';
-import { advice,observeAdvice,saveAdvice,firstAttentionStep,isConcreteQuestion,askDoubtPrompt,doubtsClearedPrompt,normalize } from './commerce/advice';
+import { advice,observeAdvice,saveAdvice,firstAttentionStep,bindPendingAnswer,isConcreteQuestion,askDoubtPrompt,doubtsClearedPrompt,normalize } from './commerce/advice';
 import { understandConversation, type ConversationUnderstanding } from './commerce/understanding';
 import { handoffReturning } from './commerce/returning';
 import { publicCommercialText } from './commerce/public-offers';
@@ -355,6 +355,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       commercialAdvice=interpreted.state;
       understanding=interpreted.understanding;
       if(!understanding)commercialAdvice=await observeAdvice(db,convId,combined);
+      // Short answers must keep working when the interpreter is unavailable.
+      commercialAdvice=await bindPendingAnswer(db,convId,combined,commercialAdvice);
     }
     if(commercialAdvice?.visit==='returning'){
       const handoff=await handoffReturning(this.env,convId);
