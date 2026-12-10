@@ -11,7 +11,7 @@
 | Implementado | Sí |
 | Probado | Sí (`pnpm typecheck` + suite de referencia) |
 | Validado por el usuario | Pendiente |
-| Desplegado | No |
+| Desplegado | Sí, versión `2f5d3c8e-934f-42f7-9493-75f81586a199` |
 
 ## Qué falló en la conversación real
 
@@ -97,11 +97,19 @@ Suites nuevas o ampliadas:
 | «la primera consulta» | Cotización con «la primera atención de tu hijo» y «lo que le preocupa a tu hijo», S/ 90 / S/ 50 / S/ 40 |
 | «sí, ¿cuánto cuesta?» | Repite S/ 90 / S/ 50 / S/ 40; no aparece «Necesito consultar o confirmar la tarifa vigente» |
 
+## Despliegue
+
+- **Autorizado por el usuario:** sí, el 10 de diciembre de 2026 para que pueda probarlo.
+- **Version ID:** `2f5d3c8e-934f-42f7-9493-75f81586a199`.
+- **Worker:** `wa-sensespsicologos`.
+- **Health:** `ok` en `https://wa-sensespsicologos.fernandosanchosamata.workers.dev/health`.
+- Sin migración: la fase no cambia el esquema de D1.
+- No se enviaron mensajes a clientes ni se modificaron conversaciones productivas.
+
 ## Lo que no se cambió
 
 - Tarifas, catálogo, adelantos ni reglas de aceptación y pago.
 - Esquema de D1 y migraciones.
-- Producción: no se desplegó ni se enviaron mensajes reales.
 
 ## Pendientes y límites conocidos
 

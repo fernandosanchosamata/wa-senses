@@ -141,7 +141,7 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 - [ ] `pnpm typecheck` limpio y suite de referencia en verde.
 - [ ] El usuario revisó el recorrido corregido y **validó esta fase**.
 
-**Fecha de validación:** __________ **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5.1](./docs/fase-5-1-reporte.md). No desplegada.
+**Fecha de validación:** __________ **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5.1](./docs/fase-5-1-reporte.md). Desplegada el 10 de diciembre de 2026 con versión `2f5d3c8e-934f-42f7-9493-75f81586a199`; `/health` responde `ok`. Pendiente la validación del usuario.
 
 ## Fase 6 — Evaluaciones y observabilidad de producción
 
