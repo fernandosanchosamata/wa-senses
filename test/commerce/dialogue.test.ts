@@ -265,7 +265,7 @@ describe('Precio solicitado directamente', () => {
     expect(step).toBeNull();
   });
 
-  it('no vuelve a cotizar si ya existe una propuesta presentada', async () => {
+  it('repite la propuesta presentada en lugar de crear otra', async () => {
     await saveAdvice(repo.db, conv, { visit: 'new', patientSubject: 'self' });
     const offer = (await repo.get('consulta-senior'))!;
     await repo.quote(conv, offer.id);
@@ -277,7 +277,8 @@ describe('Precio solicitado directamente', () => {
       state,
       informationUnderstanding('¿Cuánto cuesta?'),
     );
-    expect(step).toBeNull();
+    expect(step).toMatchObject({ reason: 'price_repeat', query: offer.name });
+    expect(await repo.db.first('SELECT COUNT(*) n FROM commercial_quotes WHERE conversation_id=?', [conv])).toEqual({ n: 1 });
   });
 });
 

@@ -50,11 +50,36 @@ export function isConcreteQuestion(text:string):boolean {
 export function asksVisit(text:string):boolean {
  const s=normalize(text);return /[?¿]/.test(s)&&/\b(?:recib\w*|atendi\w*)\b/.test(s)&&/\b(?:primera|antes|senses)\b/.test(s);
 }
+const relativeWords='hijo|hija|ijo|hja|pareja|madre|padre|hermano|hermana|nino|nina|nene|nena';
+const canonicalRelative=(word:string):string=>{
+ const normalized=word==='ijo'?'hijo':word==='hja'?'hija':word;
+ return normalized==='nino'||normalized==='nene'?'hijo':normalized==='nina'||normalized==='nena'?'hija':normalized;
+};
+const patientNeed=/\b(?:tiene|tienen|presenta|presentan|necesita|necesitan|sufre|sufren|le pasa|les pasa|quiere|quieren|no se a donde|llevar|atender|consulta\w*|terapia\w*|ayuda\w*|problem\w*|dificultad\w*|diagnostic\w*|tratamiento\w*|evaluacion\w*)\b/;
+/**
+ * Who is the patient? Explicit "para mi hijo" wins; otherwise a possessive
+ * kinship mention only counts when the message says that person has a need.
+ * This keeps "mi madre es psicóloga" from becoming the patient, while
+ * "mi hijo tiene problemas en el colegio" identifies the child.
+ */
 export function subjectIn(s:string):string|undefined {
- const relative=s.match(/\bpara mi (hijo|hija|pareja|madre|padre|hermano|hermana)\b/);
- if(relative)return relative[1];
- if(/\bno (?:es |seria )?para mi\b/.test(s))return;
- if(/\bpara mi(?: mism[oa])?(?:\s*$|\s*[,;.!]|\s+(?:presencial|virtual|ya te (?:dije|habia dicho))\b)/.test(s))return 'self';
+ const text=normalize(s);
+ const relative=text.match(new RegExp(`\\bpara mi (${relativeWords})\\b`));
+ if(relative)return canonicalRelative(relative[1]);
+ if(/\bno (?:es |seria )?para mi\b/.test(text))return;
+ if(/\bpara mi(?: mism[oa])?(?:\s*$|\s*[,;.!]|\s+(?:presencial|virtual|ya te (?:dije|habia dicho))\b)/.test(text))return 'self';
+ // "Soy la mamá/padre de un niño..." describes the contact, not the patient.
+ if(/\b(?:soy|somos) (?:la |el )?(?:mama|madre|papa|padre|tutor|tutora|abuelo|abuela) de (?:un|una|mi) (?:nino|nina|hijo|hija|adolescente|menor|bebe)\b/.test(text))return 'other';
+ const possessive=text.match(new RegExp(`\\bmi (${relativeWords})\\b`));
+ if(possessive){
+  const kin=canonicalRelative(possessive[1]);
+  const start=text.indexOf(possessive[0]);
+  const after=text.slice(start,start+90);
+  const coupleAmbiguity=kin==='pareja'&&/\b(?:terapia|consulta|sesion|taller)\s+de\s+pareja\b|\bcomo pareja\b/.test(text);
+  const joinedPatient=/\by yo\b/.test(after);
+  if(!coupleAmbiguity&&!joinedPatient&&patientNeed.test(after))return kin;
+ }
+ return;
 }
 function visitAnswer(text:string):Advice['visit'] {
  const s=compactAnswer(text);
@@ -122,10 +147,10 @@ export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice
  let changed=false;
  if(!state.patientSubject&&(canonical?.pending?.kind==='recipient'||asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
   const kind=shortAnswerKind(text);
-  const relative=answer.match(/para mi (hijo|hija|pareja|madre|padre|hermano|hermana)\b/)??answer.match(relativeAnswer);
+  const relative=answer.match(/\b(?:para )?mi (hijo|hija|ijo|hja|pareja|madre|padre|hermano|hermana)\b/)??answer.match(relativeAnswer);
   if(kind==='yes'&&!/\botra persona\b/.test(answer)){state.patientSubject='self';changed=true;}
   else if(kind==='no'||/\botra persona\b/.test(answer)){state.patientSubject='other';changed=true;}
-  else if(relative){state.patientSubject=relative[1];changed=true;}
+  else if(relative){state.patientSubject=canonicalRelative(relative[1]);changed=true;}
  }
  if(!state.visit&&(canonical?.pending?.kind==='visit'||asksVisit(previous.content))){
   const visit=visitAnswer(text);
@@ -183,19 +208,30 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  // the informative/LLM path so the regular consultation is not imposed.
  const asksPrice=/\b(?:cuanto|cuanta|precio|costo|tarifa|valor)\b/.test(s)&&
   !/\b(?:pareja|familiar|evaluacion|paquete|terapia|lenguaje|psicopedagog|certificado|informe|nino|nina|adolescente)\b/.test(s);
- if(asksPrice&&!state.juniorRequested&&!state.specializationRequested&&state.patientSubject&&(state.visit||state.unsure)&&
-  !(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))){
-  state.pendingQuery='consulta sesion regular senior';
-  await saveAdvice(db,id,state);
-  return {query:state.pendingQuery,reason:'price_requested'};
+ if(asksPrice&&state.patientSubject&&(state.visit||state.unsure)){
+  // A price question after a quote was already presented must repeat the
+  // authoritative snapshot, not send the customer back to "I need to confirm".
+  const active=await db.first<{name:string}>("SELECT o.name FROM commercial_quotes q JOIN commercial_offers o ON o.id=q.offer_id WHERE q.conversation_id=? AND q.status='presented' ORDER BY q.created_at DESC,q.id DESC LIMIT 1",[id]);
+  if(active)return {query:active.name,reason:'price_repeat'};
+  if(!state.juniorRequested&&!state.specializationRequested){
+   state.pendingQuery='consulta sesion regular senior';
+   await saveAdvice(db,id,state);
+   return {query:state.pendingQuery,reason:'price_requested'};
+  }
  }
  if(understanding?.intent==='information')return null;
  if(understanding?.action&&understanding.action.kind!=='none')return null;
- if(!understanding&&(/[?¿]/.test(s)||/\b(explica|explicame|como|donde|horario|incluye|consiste|humano|asesor|cancelar|reprogramar|paquete|pareja|familiar)\b/.test(s)))return null;
+ // A real question stays informational; a statement such as "mi hijo tiene
+ // problemas y no sé a dónde llevarlo" must still identify the patient.
+ if(!understanding&&(/[?¿]/.test(s)||(!subjectIn(s)&&/\b(explica|explicame|como|donde|horario|incluye|consiste|humano|asesor|cancelar|reprogramar|paquete|pareja|familiar)\b/.test(s))))return null;
  const request=/\b(?:quiero|necesito|busco|quisiera)\b.{0,60}\b(?:atencion|consulta|sesion|ansiedad|depresion|terapia)\b/.test(s)||/\b(?:atencion para|para depresion|para ansiedad)\b/.test(s);
  const answer=!!state.pendingQuery&&(shortAnswerKind(text)!==undefined||/^(?:(?:es |seria )?(?:mi |la )?primera(?: vez| consulta| atencion)?|son para mi|para mi (?:hijo|hija)|no se)[.!\s]*$/.test(compactAnswer(text)));
  const contextualAnswer=understanding?.intent==='care_request'||(understanding?.intent==='answer'&&['recipient','visit'].includes(understanding.answeredField));
  if(understanding?!contextualAnswer:!request&&!answer&&!subjectIn(s))return null;
+ if(!state.patientSubject){
+  const detected=subjectIn(s);
+  if(detected){state.patientSubject=detected;await saveAdvice(db,id,state);}
+ }
  const canonical=await readConversationState(db,id);
  if(canonical?!!canonical.proposal:await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))return null;
  state.pendingQuery='consulta sesion regular senior';

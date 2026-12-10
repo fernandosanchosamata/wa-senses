@@ -121,6 +121,28 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 **Fecha de validación:** 10 de diciembre de 2026. **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5](./docs/fase-5-reporte.md). Despliegue autorizado para pruebas y realizado el 10 de diciembre de 2026; versión `3b009508-a37a-4156-80ca-de0edf0a7bcf`, health correcto. El usuario aprobó el cierre de la Fase 5 y autorizó integrar a `main` y publicar en GitHub. Fase 5 completa; no se inició la Fase 6.
 
+## Fase 5.1 — Sujeto del paciente y repetición de tarifa
+
+**Prioridad: correctiva. Origen: conversación real con +51918575991 del 10 de diciembre de 2026.**
+
+- [X] Detectar al paciente por parentesco posesivo («mi hijo tiene…», «mi hija necesita…»), con tolerancia a typos y sin confundir al contacto con el paciente.
+- [X] Traducir `relationship` a `patientSubject` en el intérprete y añadir un puente determinista sobre el mensaje literal.
+- [X] Personalizar la cotización y la explicación del servicio según el paciente.
+- [X] Repetir la cotización vigente cuando preguntan el precio después de presentarla, sin crear otra ni bloquear el importe.
+- [X] Evitar que una pregunta de precio se clasifique como `request_payment`.
+- [X] Añadir pruebas de sujeto, typos, contacto/paciente, cotización personalizada y repetición de precio.
+- [X] Añadir un replay de la conversación real a la suite de evaluación.
+
+### Validación de la fase
+
+- [ ] El primer mensaje sobre el hijo avanza a la pregunta de visita, no a la de destinatario.
+- [ ] La cotización se dirige al paciente.
+- [ ] La repetición de precio responde con los importes vigentes y sin el mensaje de «necesito confirmar».
+- [ ] `pnpm typecheck` limpio y suite de referencia en verde.
+- [ ] El usuario revisó el recorrido corregido y **validó esta fase**.
+
+**Fecha de validación:** __________ **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5.1](./docs/fase-5-1-reporte.md). No desplegada.
+
 ## Fase 6 — Evaluaciones y observabilidad de producción
 
 **Prioridad: necesaria. Objetivo: detectar regresiones y explicar cada respuesta sin depender de suposiciones.**

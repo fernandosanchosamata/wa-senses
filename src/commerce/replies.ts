@@ -7,7 +7,22 @@ const normalizedName=(name:string)=>name.normalize('NFD').replace(/[\u0300-\u036
  * catalog descriptions mention internal staff categories, so they are not used
  * here as customer-facing copy. Prices and modality still come from the catalog.
  */
-const regularConsultationPurpose='Es un espacio para conversar con un psicólogo sobre lo que te preocupa y recibir orientación sobre los siguientes pasos.';
+export interface PatientReference { first:string; concern:string; person:string }
+/** Public wording for the person who will receive care. Never assumes the contact is the patient. */
+export function patientReference(subject?:string):PatientReference {
+  switch(subject){
+    case 'hijo':return {first:'la primera atención de tu hijo',concern:'lo que le preocupa a tu hijo',person:'tu hijo'};
+    case 'hija':return {first:'la primera atención de tu hija',concern:'lo que le preocupa a tu hija',person:'tu hija'};
+    case 'pareja':return {first:'la primera atención de tu pareja',concern:'lo que le preocupa a tu pareja',person:'tu pareja'};
+    case 'madre':return {first:'la primera atención de tu madre',concern:'lo que le preocupa a tu madre',person:'tu madre'};
+    case 'padre':return {first:'la primera atención de tu padre',concern:'lo que le preocupa a tu padre',person:'tu padre'};
+    case 'hermano':return {first:'la primera atención de tu hermano',concern:'lo que le preocupa a tu hermano',person:'tu hermano'};
+    case 'hermana':return {first:'la primera atención de tu hermana',concern:'lo que le preocupa a tu hermana',person:'tu hermana'};
+    case 'other':return {first:'la primera atención de la persona que recibirá la atención',concern:'lo que le preocupa a la persona que recibirá la atención',person:'la persona que recibirá la atención'};
+    default:return {first:'tu primera atención',concern:'lo que te preocupa',person:'ti'};
+  }
+}
+const regularConsultationPurpose=(subject?:string)=>`Es un espacio para conversar con un psicólogo sobre ${patientReference(subject).concern} y recibir orientación sobre los siguientes pasos.`;
 const advanceDoesNotConfirm='El adelanto no confirma la cita: el equipo coordina el día y la hora.';
 
 export interface QuoteReplyContext {
@@ -15,6 +30,7 @@ export interface QuoteReplyContext {
   firstAttention?:boolean;
   visit?:'new'|'returning';
   unsure?:boolean;
+  patientSubject?:string;
 }
 
 /** A successful catalog read remains useful even if the model cannot narrate it. */
@@ -61,11 +77,12 @@ export function commercialToolReply(name:string,value:unknown,context?:QuoteRepl
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {
     const modality=typeof r.modality==='string'&&r.modality.trim()?r.modality.trim().toLowerCase():'';
     if(context?.lowerPriceAlternative){
-      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${modality?` (${modality})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}. ${advanceDoesNotConfirm}`);
+      const audience=context.patientSubject&&context.patientSubject!=='self'?` para ${patientReference(context.patientSubject).person}`:'';
+      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${modality?` (${modality})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención${audience}. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}. ${advanceDoesNotConfirm}`);
     }
     if(context?.firstAttention&&normalizedName(String(r.name))==='consulta o sesion regular'){
-      const connection=context.visit==='new'?'Perfecto. Como sería tu primera atención, ':context.unsure?'Perfecto. Para orientarte, ':'Perfecto. ';
-      return publicCommercialText(`${connection}una opción para comenzar es la ${r.name}${modality?`, ${modality}`:''}.\n\n${regularConsultationPurpose}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
+      const connection=context.visit==='new'?`Perfecto. Como sería ${patientReference(context.patientSubject).first}, `:context.unsure?'Perfecto. Para orientarte, ':'Perfecto. ';
+      return publicCommercialText(`${connection}una opción para comenzar es la ${r.name}${modality?`, ${modality}`:''}.\n\n${regularConsultationPurpose(context.patientSubject)}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
     }
     return publicCommercialText(`${r.name}${modality?` (${modality})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda? 😊`);
   }

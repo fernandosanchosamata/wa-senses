@@ -3,6 +3,7 @@ import { askDoubtPrompt, doubtsClearedPrompt, visitQuestionFor } from './advice'
 import type { ConversationPlan } from './conversation-policy';
 import type { ConversationState } from './conversation-state';
 import { publicCommercialText } from './public-offers';
+import { patientReference } from './replies';
 
 /** Render a policy decision from authoritative domain rows, without executing commerce. */
 export async function conversationPlanReply(db:Db,id:string,state:ConversationState,plan:ConversationPlan):Promise<string|{refreshOfferId:string}|undefined>{
@@ -20,7 +21,8 @@ export async function conversationPlanReply(db:Db,id:string,state:ConversationSt
   if(!q)return;
   const name=(JSON.parse(q.snapshot) as {name:string}).name;
   const p=await db.first<{id:string;status:string;coordination_status:string|null;appointment_at:string|null}>('SELECT p.id,p.status,c.status AS coordination_status,c.appointment_at FROM commercial_payments p LEFT JOIN commercial_coordination c ON c.payment_id=p.id WHERE p.quote_id=? AND p.conversation_id=?',[q.id,id]);
-  const introduction=`Claro 😊, retomemos la ${name} que conversamos${state.recommendation.visit==='new'?' para tu primera atención en SENSES':''}.`;
+  const firstAttention=state.recommendation.visit==='new'?` para ${patientReference(state.recommendation.patientSubject).first} en SENSES`:'';
+  const introduction=`Claro 😊, retomemos la ${name} que conversamos${firstAttention}.`;
   if(p?.coordination_status==='appointment_confirmed')return publicCommercialText(`${introduction} Tu cita figura confirmada${p.appointment_at?` para ${p.appointment_at}`:''}. Si quieres cambiarla, el equipo puede ayudarte.`);
   if(p?.status==='verified')return publicCommercialText(`${introduction} Tu adelanto figura verificado. El siguiente paso es coordinar el día y la hora con el equipo; la cita todavía no está confirmada.`);
   if(p&&p.status!=='pending')return publicCommercialText(`${introduction} El pago necesita revisión del equipo antes de continuar. No realices otro pago hasta que te indiquen los siguientes pasos.`);

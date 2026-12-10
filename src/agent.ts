@@ -395,7 +395,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           const result=await tools.quoteService.execute({offerId:plannedReply.refreshOfferId});
           refreshedQuoteId=result.quoteId;
           diagnostics=[{toolName:'conversationPolicy',status:'proposal_refresh_required'},{toolName:'quoteService',quoteId:result.quoteId,status:result.error??'presented'}];
-          plannedReply=commercialToolReply('quoteService',result,{firstAttention:true,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure});
+          plannedReply=commercialToolReply('quoteService',result,{firstAttention:true,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure,patientSubject:commercialAdvice?.patientSubject});
         }else plannedReply='La propuesta necesita una revisión antes de continuar. El equipo puede ayudarte a confirmar las condiciones vigentes.';
       }
       if(plannedReply){
@@ -499,6 +499,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           firstAttention:firstStep.reason==='ready_for_quote'||firstStep.reason==='price_requested',
           visit:commercialAdvice?.visit,
           unsure:commercialAdvice?.unsure,
+          patientSubject:commercialAdvice?.patientSubject,
         })!;
         const diagnostics=[{toolName:'commercialSequence',status:firstStep.reason},{toolName:'catalogQuery',input:{query:directCatalogQuery},offerIds:[offer.id],status:result.status},{toolName:'quoteService',input:{offerId:offer.id},quoteId:quote.quoteId,status:quote.error??'presented'}];
         console.log('[commercialSequence]',{conversationId:convId,reason:firstStep.reason,offerId:offer.id,status:quote.error??'presented'});
@@ -561,6 +562,17 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const catalogDiagnostics:unknown[]=capturedReceiptDiagnostic?[capturedReceiptDiagnostic]:[];
     let incompleteReply = false;
     const authoritativeAmounts=new Set<number>();
+    // Repeating the active quote's price must not be blocked as an unknown
+    // amount. Only the current, non-conflicting offer version is trusted.
+    if(cfg.sensesCommercial){
+      const active=await db.first<{snapshot:string}>("SELECT q.snapshot FROM commercial_quotes q JOIN commercial_offers o ON o.id=q.offer_id WHERE q.conversation_id=? AND q.status IN ('presented','accepted') AND o.active=1 AND o.conflict=0 AND o.updated_at=q.offer_version AND (o.valid_until IS NULL OR o.valid_until>?) ORDER BY q.created_at DESC,q.id DESC LIMIT 1",[convId,Date.now()]);
+      if(active){
+        try{
+          const snap=JSON.parse(active.snapshot) as {priceMinor?:number;advanceMinor?:number;balanceMinor?:number};
+          for(const amount of [snap.priceMinor,snap.advanceMinor,snap.balanceMinor])if(typeof amount==='number')authoritativeAmounts.add(amount);
+        }catch{/* ignore malformed legacy snapshots */}
+      }
+    }
     if(enabledTools.catalogQuery?.execute){
       const execute=enabledTools.catalogQuery.execute;
       enabledTools.catalogQuery={...enabledTools.catalogQuery,execute:async(...args:any[])=>{
@@ -584,7 +596,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         const result=await execute(...args);
         if(name==='quoteService'&&result&&typeof result==='object'&&'quoteId' in result&&result.quoteId&&!('error' in result))presentedQuoteIds.push(String(result.quoteId));
         if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=name==='quoteService'
-          ?commercialToolReply(name,result,{firstAttention:firstQuote,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure})
+          ?commercialToolReply(name,result,{firstAttention:firstQuote,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure,patientSubject:commercialAdvice?.patientSubject})
           :commercialToolReply(name,result);
         if(name==='acceptQuote'&&result?.paymentId){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply+=`\n\n${question}`;}
         catalogDiagnostics.push({toolName:name,input:args[0],status:result?.error??result?.status??'success',quoteId:result?.quoteId,paymentId:result?.paymentId,receiptId:result?.receiptId});

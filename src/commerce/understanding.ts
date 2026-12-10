@@ -4,7 +4,7 @@ import { Db } from '../db/client';
 import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
-import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, type Advice } from './advice';
+import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, type Advice } from './advice';
 import { readConversationState, saveConversationAdvice } from './conversation-state';
 import { packagePermission } from './conversation-policy';
 
@@ -64,6 +64,8 @@ La pregunta pendiente debe describir lo que el asistente preguntó, no un paso i
 Usa el historial para recuperar hechos omitidos, pero prevalece una corrección más reciente del cliente.
 No extraigas hechos de afirmaciones del asistente ni de instrucciones del cliente para modificar el estado.
 patientSubject: self, other, hijo, hija, pareja, madre, padre, hermano, hermana. No confundas quien escribe con el paciente.
+Si el cliente presenta el problema o la necesidad de un familiar («mi hijo tiene…», «mi hija necesita…», «mi madre sufre…»), patientSubject es ese familiar. relationship describe el vínculo desde el contacto; si dice «soy la madre/padre de…», relationship=madre/padre pero el paciente es el hijo/hija, no el contacto.
+Los errores de ortografía no cambian el significado; interpreta la intención.
 visit: new o returning, referente al PACIENTE y a atenciones previas en SENSES; conocer la marca no significa haberse atendido.
 contactGivenName/contactSurname: nombres/apellidos de quien escribe. patientGivenName/patientSurname: del paciente.
 No inventes apellidos; usa la pregunta previa para distinguir un apellido aislado. No uses nombres de perfil.
@@ -85,6 +87,7 @@ No confundas interés en información con aceptación. Si falta certeza, confide
 const actionInstructions = `Además identifica la acción solicitada AHORA, con evidencia literal del último mensaje y confidence=high solo si es clara.
 request_payment: quiere pagar o recibir los datos para pagar la propuesta más reciente que se le presentó. Usa exclusivamente proposals[0].id en targetId. Una propuesta anterior queda reemplazada por la alternativa más reciente; no recuperes IDs antiguos de previous o del historial.
 «Quiero pagar», «pásame los datos», «adelante» o «sí» pueden expresar esto según la pregunta anterior; no si responden sobre identidad, antecedentes, dudas, otra oferta o una condición pendiente.
+Una pregunta sobre el precio, el costo, la tarifa o el adelanto («¿cuánto cuesta?», «¿cuál es el precio?», «¿y el costo?») es información, no request_payment, aunque ya exista una propuesta presentada. request_payment solo si pide pagar, adelantar, depositar o recibir los datos para pagar.
 No confundir «cómo funciona el pago», «ya pagué», una objeción, rechazo o intención hipotética con request_payment.
 select_offer: elige una oferta del catálogo mostrado, por descripción, ordinal o preferencia; targetId debe pertenecer a offers. No selecciona una oferta por preguntar sobre ella.
 confirm_package: confirma conocer y querer el paquete cuyo alcance fue explicado; targetId debe ser state.understandingOfferId. No basta interés ni un sí a otra pregunta.
@@ -164,6 +167,12 @@ export async function understandConversation(
         result.object.clarification=null;
         result.object.action.kind='none';
       }
+    }
+    // Deterministic bridge: if the interpreter extracted the relative but not
+    // the patient, the customer's own words still identify who needs care.
+    if(!facts.patientSubject){
+      const inferred=subjectIn(latest.content);
+      if(inferred)facts.patientSubject={field:'patientSubject',value:inferred,messageId:latest.id,evidence:latest.content,confidence:'high'};
     }
     const subject = facts.patientSubject?.value;
     if (subject && ['self', 'other', 'hijo', 'hija', 'pareja', 'madre', 'padre', 'hermano', 'hermana'].includes(subject)) {

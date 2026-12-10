@@ -318,6 +318,64 @@ describe("Replay del incidente SENSES — respuestas cortas sin intérprete", ()
   );
 });
 
+describe("Replay de la conversación del 10 de diciembre — paciente y precio", () => {
+  it(
+    "identifica al hijo desde el primer mensaje, personaliza la cotización y repite el precio",
+    async () => {
+      const sc = await createSensesScenario({ channelUserId: "phase-5-1-replay" });
+      try {
+        const welcome = await runScenarioTurn(sc, "hola");
+        expect(welcome.reply).toContain("Bienvenido");
+
+        const first = await runScenarioTurn(
+          sc,
+          "soy pedro, mi hijo tiene problemas en el colegio y no sé a dónde llevarlo",
+          {
+            understanding: {
+              intent: "care_request",
+              answeredField: "none",
+              facts: { patientSubject: "hijo", relationship: "hijo", contactGivenName: "Pedro" },
+            },
+          },
+        );
+        expect(first.reply).toContain("Tu hijo ya ha recibido atención");
+        expect(first.reply).not.toContain("atención sería para ti");
+
+        const visit = await runScenarioTurn(sc, "la primera consulta", {
+          understanding: {
+            intent: "answer",
+            answeredField: "visit",
+            facts: { visit: "new" },
+          },
+        });
+        expect(visit.reply).toContain("S/ 90.00");
+        expect(visit.reply).toContain("la primera atención de tu hijo");
+        expect(visit.reply).toContain("lo que le preocupa a tu hijo");
+        expect(visit.reply).not.toContain("tu primera atención");
+        expect(visit.reply).not.toContain("lo que te preocupa");
+        expect(visit.quotes).toBe(1);
+
+        const price = await runScenarioTurn(sc, "sí, ¿cuánto cuesta?", {
+          understanding: {
+            intent: "information",
+            answeredField: "none",
+            action: { kind: "none", evidence: "cuanto cuesta" },
+          },
+        });
+        expect(price.reply).toContain("S/ 90.00");
+        expect(price.reply).toContain("S/ 50.00");
+        expect(price.reply).toContain("S/ 40.00");
+        expect(price.reply).not.toContain("Necesito consultar o confirmar la tarifa vigente");
+        expect(price.quotes).toBe(1);
+        expect(price.payments).toBe(0);
+      } finally {
+        await sc.dispose();
+      }
+    },
+    180_000,
+  );
+});
+
 describe("Replay del incidente SENSES — claridad y tono", () => {
   it("turno 4 explica el servicio antes de presentar el precio", () => {
     const reply = turn(4).reply;
