@@ -11,7 +11,7 @@ local, canal capturado en memoria) y de pruebas unitarias.
 |---|---|
 | Implementado | **Sí.** Cambios locales en `src/commerce/acceptance.ts`, `repo.ts`, `registration.ts`, `agent.ts`, `settings-loader.ts`, esquema y migración. |
 | Probado | **Sí.** `pnpm typecheck` limpio y suite de referencia en verde: 17 archivos, 145 pruebas. |
-| Validado por el usuario | **No.** Pendiente de esta revisión. |
+| Validado por el usuario | **Sí.** Aprobación explícita el 9 de diciembre de 2026, tras revisión por otro agente; autorizó continuar con la Fase 5. |
 | Desplegado | **Sí.** Migración aplicada en D1 remota y `pnpm run deploy` ejecutado el 9 de diciembre de 2026. Version ID `d8f9572a-0741-42cc-a6f9-a8602ff8a92c`; `/health` responde `ok`. |
 
 ## Problema que corrige
@@ -190,16 +190,16 @@ pnpm run deploy
 
 ## Para validar la Fase 4
 
-- [ ] «Sí» después de información, destinatario, dudas o teléfono no acepta una cotización.
-- [ ] Una aceptación válida conserva servicio e importes correctos y entrega únicamente instrucciones oficiales.
-- [ ] Una propuesta reemplazada, vencida o modificada no puede aceptarse como si siguiera vigente.
-- [ ] No se repiten datos resueltos y las correcciones actualizan al sujeto correcto.
-- [ ] Revisaste el recorrido completo hasta pago pendiente y **validas esta fase**.
+- [X] «Sí» después de información, destinatario, dudas o teléfono no acepta una cotización.
+- [X] Una aceptación válida conserva servicio e importes correctos y entrega únicamente instrucciones oficiales.
+- [X] Una propuesta reemplazada, vencida o modificada no puede aceptarse como si siguiera vigente.
+- [X] No se repiten datos resueltos y las correcciones actualizan al sujeto correcto.
+- [X] Revisaste el recorrido completo hasta pago pendiente y **validas esta fase**.
 
-**Validación:** pendiente.
+**Validación:** aprobada explícitamente por el usuario el 9 de diciembre de 2026. Autorizó continuar con la Fase 5.
 
 ## Pendientes fuera de la Fase 4
 
-- Validación de la Fase 4 por el usuario (recorrido completo hasta pago pendiente).
+- Fase 4 validada; implementación de la Fase 5 autorizada por el usuario.
 - Limpieza de los 4 Durable Objects con estado: **pausada**, sin autorización.
 - Fase 5: estado unificado y política conversacional.

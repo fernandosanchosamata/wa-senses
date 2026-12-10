@@ -91,35 +91,35 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 ### Validación de la fase
 
-- [ ] “Sí” después de información, destinatario, dudas o teléfono no acepta una cotización.
-- [ ] Una aceptación válida conserva servicio e importes correctos y entrega únicamente instrucciones oficiales.
-- [ ] Una propuesta reemplazada, vencida o modificada no puede aceptarse como si siguiera vigente.
-- [ ] No se repiden datos resueltos y las correcciones actualizan al sujeto correcto.
-- [ ] El usuario revisó el recorrido completo hasta pago pendiente y **validó esta fase**.
+- [X] “Sí” después de información, destinatario, dudas o teléfono no acepta una cotización.
+- [X] Una aceptación válida conserva servicio e importes correctos y entrega únicamente instrucciones oficiales.
+- [X] Una propuesta reemplazada, vencida o modificada no puede aceptarse como si siguiera vigente.
+- [X] No se repiden datos resueltos y las correcciones actualizan al sujeto correcto.
+- [X] El usuario revisó el recorrido completo hasta pago pendiente y **validó esta fase**.
 
-**Fecha de validación:** __________ **Observaciones:** __________
+**Fecha de validación:** 9 de diciembre de 2026 **Observaciones:** El usuario aprobó explícitamente la Fase 4 tras la revisión de otro agente y autorizó continuar con la Fase 5.
 
 ## Fase 5 — Estado unificado y política conversacional
 
 **Prioridad: necesaria para estabilizar y mantener el sistema. Objetivo: reducir decisiones contradictorias entre componentes.**
 
-- [ ] Definir un estado conversacional versionado: episodio, paciente/contacto, datos confirmados, pregunta pendiente, propuesta vigente y responsable de atención.
-- [ ] Identificar preguntas pendientes por tipo y propósito, no solo por su texto redactado.
-- [ ] Centralizar transiciones y reglas de acción; el intérprete propone hechos/intenciones, pero no concede autorización comercial.
-- [ ] Integrar progresivamente los estados de interpretación, recomendación y registro, sin duplicar la verdad de pagos y citas.
-- [ ] Definir invalidaciones al cambiar de paciente, servicio o propuesta, incluyendo dos pacientes con el mismo parentesco.
-- [ ] Añadir control de revisión y orden de eventos para evitar sobrescrituras y transiciones duplicadas.
-- [ ] Migrar metadata existente de forma compatible y probar conversaciones que ya estaban en curso.
-- [ ] Separar responsabilidades del orquestador en interpretación, política, ejecución y planificación de respuesta.
+- [X] Definir un estado conversacional versionado: episodio, paciente/contacto, datos confirmados, pregunta pendiente, propuesta vigente y responsable de atención.
+- [X] Identificar preguntas pendientes por tipo y propósito, no solo por su texto redactado.
+- [X] Centralizar transiciones y reglas de acción; el intérprete propone hechos/intenciones, pero no concede autorización comercial.
+- [X] Integrar progresivamente los estados de interpretación, recomendación y registro, sin duplicar la verdad de pagos y citas.
+- [X] Definir invalidaciones al cambiar de paciente, servicio o propuesta, incluyendo dos pacientes con el mismo parentesco.
+- [X] Añadir control de revisión y orden de eventos para evitar sobrescrituras y transiciones duplicadas.
+- [X] Migrar metadata existente de forma compatible y probar conversaciones que ya estaban en curso.
+- [X] Separar responsabilidades del orquestador en interpretación, política, ejecución y planificación de respuesta.
 
 ### Validación de la fase
 
-- [ ] Todos los escenarios de fases anteriores conservan su comportamiento.
-- [ ] Saludar no reinicia el flujo; cambiar de paciente no reutiliza datos incorrectos.
-- [ ] Reiniciar el agente conserva el estado y permite continuar sin repetir preguntas resueltas.
-- [ ] El usuario revisó continuidad, interrupciones y correcciones y **validó esta fase**.
+- [X] Todos los escenarios de fases anteriores conservan su comportamiento.
+- [X] Saludar no reinicia el flujo; cambiar de paciente no reutiliza datos incorrectos.
+- [X] Reiniciar el agente conserva el estado y permite continuar sin repetir preguntas resueltas.
+- [X] El usuario revisó continuidad, interrupciones y correcciones y **validó esta fase**.
 
-**Fecha de validación:** __________ **Observaciones:** __________
+**Fecha de validación:** 10 de diciembre de 2026. **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5](./docs/fase-5-reporte.md). Despliegue autorizado para pruebas y realizado el 10 de diciembre de 2026; versión `3b009508-a37a-4156-80ca-de0edf0a7bcf`, health correcto. El usuario aprobó el cierre de la Fase 5 y autorizó integrar a `main` y publicar en GitHub. Fase 5 completa; no se inició la Fase 6.
 
 ## Fase 6 — Evaluaciones y observabilidad de producción
 

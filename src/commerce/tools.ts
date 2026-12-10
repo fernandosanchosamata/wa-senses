@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Env } from '../env';
 import { CommerceRepo } from './repo';
 import { receiptFields,saveReceipt,type ReceiptContext } from './receipts';
+import { readConversationState } from './conversation-state';
 
 export function commerceTools(env: Env, conversation: () => string | null,receiptContext?:ReceiptContext) {
   const repo = new CommerceRepo(env);
@@ -22,7 +23,8 @@ export function commerceTools(env: Env, conversation: () => string | null,receip
       })}),
     getPaymentStatus: tool({description:'Consulta el estado de un pago de esta conversación. Solo un estado verified acredita pago. Un comprobante o declaración del usuario no lo verifica. La cita se coordina después por humanos.',
       inputSchema:z.object({paymentId:z.string().optional().describe('Si se omite, consulta la última solicitud de pago de esta conversación.')}),execute:({paymentId})=>scoped(async id=>{
-        const p=paymentId??(await repo.db.first<{id:string}>('SELECT id FROM commercial_payments WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1',[id]))?.id;
+        const state=await readConversationState(repo.db,id);
+        const p=paymentId??(await repo.db.first<{id:string}>('SELECT id FROM commercial_payments WHERE conversation_id=? AND (?=0 OR quote_id=?) ORDER BY created_at DESC LIMIT 1',[id,state?1:0,state?.proposal?.id??'']))?.id;
         return p?(await repo.paymentStatus(id,p))??{error:'payment_not_found'}:{error:'payment_not_found'};
       })}),
   };

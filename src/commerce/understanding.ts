@@ -5,6 +5,8 @@ import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
 import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, type Advice } from './advice';
+import { readConversationState, saveConversationAdvice } from './conversation-state';
+import { packagePermission } from './conversation-policy';
 
 const factFields = z.enum(['patientSubject', 'visit', 'contactGivenName', 'contactSurname',
   'patientGivenName', 'patientSurname', 'priceConcern', 'specializationRequested', 'unsure', 'contactConfirmed', 'relationship', 'contactPhone', 'registrationDeferred', 'declined', 'age', 'audience']);
@@ -110,6 +112,7 @@ export async function understandConversation(
   // A first greeting contains no pending question or commercial facts to interpret.
   if (rows.length === 1 && /^(hola|buenas|buenos dias|buenas tardes|buenas noches)[!.\s]*$/i.test(latest.content)) return { state };
   const started = Date.now();
+  const canonical = await readConversationState(db, conversationId);
   try {
     const offers=await db.all<{id:string;name:string;category:string;description:string}>(
       'SELECT id,name,category,description FROM commercial_offers WHERE active=1 ORDER BY name,category LIMIT 100');
@@ -118,12 +121,15 @@ export async function understandConversation(
     const { model, modelId } = createModel(env, 'fast', llm);
     const result = await generateObject({
       model, schema: interpretationSchema, system: interpretationInstructions+'\n'+actionInstructions,
-      prompt: JSON.stringify({ state, previous, offers, proposals, messages: rows.map(row => ({ ...row, content: row.content.slice(0, 2500) })) }),
+      prompt: JSON.stringify({ state, previous, conversationState:canonical, offers, proposals:proposals.filter(p=>!canonical?.blockedQuoteIds.includes(p.id)), messages: rows.map(row => ({ ...row, content: row.content.slice(0, 2500) })) }),
       maxOutputTokens: 1600, maxRetries: 0, abortSignal: AbortSignal.timeout(15000),
     });
     const facts = { ...previous?.facts };
     const priorSubject = previous?.facts.patientSubject?.value;
+    const boundary=rows.findIndex(row=>row.id===canonical?.patientChangedMessageId);
+    const patientFields=new Set(['patientSubject','visit','patientGivenName','patientSurname','age','audience','relationship','unsure','priceConcern','specializationRequested']);
     const accepted = result.object.facts.filter(fact => fact.confidence === 'high' && validFact(fact) &&
+      !(canonical?.patientChangedMessageId&&patientFields.has(fact.field)&&(boundary<0||rows.findIndex(row=>row.id===fact.messageId)<boundary)) &&
       !(result.object.intent === 'ambiguous' && fact.messageId === latest.id) &&
       rows.some(row => row.id === fact.messageId && row.role === 'user' && row.content.includes(fact.evidence)));
     accepted.sort((a, b) => rows.findIndex(row => row.id === a.messageId) - rows.findIndex(row => row.id === b.messageId));
@@ -200,12 +206,21 @@ export async function understandConversation(
     // already contains what the customer wants to know and must be answered,
     // not answered with another question.
     if(action.kind==='ask_doubt'&&isConcreteQuestion(latest.content))action.kind='none';
-    if(action.kind==='confirm_package'&&action.targetId)state.understoodOfferId=action.targetId;
+    if(action.kind==='confirm_package'&&action.targetId){
+      if(canonical&&!packagePermission(canonical,latest.content,action.targetId))action.kind='none';
+      else state.understoodOfferId=action.targetId;
+    }
     state.evidenceMessageId=latest.id;
     const understanding: ConversationUnderstanding = { ...result.object, facts, action, messageId: latest.id };
-    await saveAdvice(db, conversationId, state);
-    await db.run("UPDATE conversations SET metadata=json_set(metadata,'$.conversationUnderstanding',json(?)) WHERE id=?",
-      [JSON.stringify(understanding), conversationId]);
+    if(canonical){
+      const committed=await saveConversationAdvice(db,conversationId,state,understanding,canonical.revision);
+      if(!committed)return {state:(await readConversationState(db,conversationId))!.recommendation};
+      state=committed.recommendation;
+    }else{
+      await saveAdvice(db, conversationId, state);
+      await db.run("UPDATE conversations SET metadata=json_set(metadata,'$.conversationUnderstanding',json(?)) WHERE id=?",
+        [JSON.stringify(understanding), conversationId]);
+    }
     console.log('[conversationUnderstanding]', { conversationId, messageId: latest.id, modelId,
       intent: understanding.intent, answeredField: understanding.answeredField, action:action.kind,
       acceptedFields: accepted.map(fact => fact.field), durationMs: Date.now() - started,

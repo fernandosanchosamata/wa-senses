@@ -3,6 +3,7 @@ import type { Offer, CommerceRepo } from './repo';
 import { audienceRequest, audienceStatus } from './audience';
 import { publicDescription } from './public-offers';
 import type { ConversationUnderstanding } from './understanding';
+import { readConversationState, saveConversationAdvice, stateFromMetadata } from './conversation-state';
 
 export const normalize = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 /** Collapse repeated letters so "sii", "siiii" or "nooo" match their base answer. */
@@ -80,14 +81,31 @@ export interface Advice {
   juniorRequested?:boolean; specializationRequested?:boolean; returningTicketId?:string; declined?:boolean; understandingOfferId?:string; understoodOfferId?:string;
   evidenceMessageId?:string; followupSentAt?:number;
 }
+const adviceSnapshot=Symbol('conversationAdviceRevision');
+type VersionedAdvice=Advice&{[adviceSnapshot]?:number};
+function versionedAdvice(value:Advice,revision:number):Advice {
+  Object.defineProperty(value,adviceSnapshot,{value:revision,configurable:true});
+  return value;
+}
 export async function advice(db:Db,id:string):Promise<Advice> {
   const row=await db.first<{metadata:string|null}>('SELECT metadata FROM conversations WHERE id=?',[id]);
   return adviceFromMetadata(row?.metadata);
 }
 export function adviceFromMetadata(metadata:string|null|undefined):Advice {
+  const canonical=stateFromMetadata(metadata);
+  if(canonical)return versionedAdvice({...canonical.recommendation},canonical.revision);
   try { const value=JSON.parse(metadata??'{}').commercialAdvice;return value&&typeof value==='object'&&!Array.isArray(value)?value:{}; } catch { return {}; }
 }
 export async function saveAdvice(db:Db,id:string,state:Advice) {
+  const canonical=await readConversationState(db,id);
+  if(canonical){
+    const committed=await saveConversationAdvice(db,id,state,undefined,(state as VersionedAdvice)[adviceSnapshot]??canonical.revision);
+    if(!committed)throw new Error('Stale recommendation transition');
+    for(const key of Object.keys(state))delete (state as Record<string,unknown>)[key];
+    Object.assign(state,committed.recommendation);
+    versionedAdvice(state,committed.revision);
+    return;
+  }
   await db.run("UPDATE conversations SET metadata=json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,'$.commercialAdvice',json(?)) WHERE id=?",[JSON.stringify(state),id]);
 }
 /**
@@ -97,18 +115,19 @@ export async function saveAdvice(db:Db,id:string,state:Advice) {
  * same question again.
  */
 export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice):Promise<Advice>{
+ const canonical=await readConversationState(db,id);
  const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
  if(!previous)return state;
  const answer=compactAnswer(text);
  let changed=false;
- if(!state.patientSubject&&(asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
+ if(!state.patientSubject&&(canonical?.pending?.kind==='recipient'||asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
   const kind=shortAnswerKind(text);
   const relative=answer.match(/para mi (hijo|hija|pareja|madre|padre|hermano|hermana)\b/)??answer.match(relativeAnswer);
   if(kind==='yes'&&!/\botra persona\b/.test(answer)){state.patientSubject='self';changed=true;}
   else if(kind==='no'||/\botra persona\b/.test(answer)){state.patientSubject='other';changed=true;}
   else if(relative){state.patientSubject=relative[1];changed=true;}
  }
- if(!state.visit&&asksVisit(previous.content)){
+ if(!state.visit&&(canonical?.pending?.kind==='visit'||asksVisit(previous.content))){
   const visit=visitAnswer(text);
   if(visit){state.visit=visit;changed=true;}
  }
@@ -177,7 +196,8 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  const answer=!!state.pendingQuery&&(shortAnswerKind(text)!==undefined||/^(?:(?:es |seria )?(?:mi |la )?primera(?: vez| consulta| atencion)?|son para mi|para mi (?:hijo|hija)|no se)[.!\s]*$/.test(compactAnswer(text)));
  const contextualAnswer=understanding?.intent==='care_request'||(understanding?.intent==='answer'&&['recipient','visit'].includes(understanding.answeredField));
  if(understanding?!contextualAnswer:!request&&!answer&&!subjectIn(s))return null;
- if(await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))return null;
+ const canonical=await readConversationState(db,id);
+ if(canonical?!!canonical.proposal:await db.first("SELECT id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') LIMIT 1",[id]))return null;
  state.pendingQuery='consulta sesion regular senior';
  await saveAdvice(db,id,state);
  if(!state.patientSubject){
@@ -201,7 +221,8 @@ export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice>
     delete state.visit;delete state.age;delete state.audience;delete state.understoodOfferId;delete state.understandingOfferId;delete state.juniorRequested;delete state.specializationRequested;delete state.unsure;
   }
   if(subject)state.patientSubject=subject;
-  const recoveredVisit=!state.visit?await recoverVisit(db,id):undefined;
+ const canonical=await readConversationState(db,id);
+ const recoveredVisit=!state.visit&&!canonical?.patientChangedMessageId?await recoverVisit(db,id):undefined;
   if(recoveredVisit)state.visit=recoveredVisit;
   if((subject||recoveredVisit)&&state.visit==='new'&&!state.pendingQuery)state.pendingQuery='consulta sesion regular senior';
   const last=await db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);

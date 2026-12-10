@@ -8,6 +8,8 @@ import type { ConversationUnderstanding } from './understanding';
 import { advice,adviceAudience,quoteAdvice,regular,normalize } from './advice';
 import { publicDescription } from './public-offers';
 import { refreshCommercialSummary } from './lead-summary';
+import { bindConversationProposal, readConversationState } from './conversation-state';
+import { paymentPermission } from './conversation-policy';
 
 export interface Offer extends AudienceFields {
   id: string; name: string; category: string; description: string; modality: string;
@@ -93,10 +95,14 @@ export class CommerceRepo {
     if(eligibility!=='confirmed')return {error:eligibility==='excluded'?'audience_excluded':'audience_pending'};
     const blocked = economicBlock(offer);
     if (blocked) return {error:blocked,message:'No se puede cotizar ni solicitar pago. Requiere revisión humana.'};
-    const existing = await this.db.first<Quote>("SELECT * FROM commercial_quotes WHERE conversation_id=? AND offer_id=? AND offer_version=? AND status='presented' AND expires_at>? ORDER BY created_at DESC LIMIT 1",[conversationId,offer.id,offer.updated_at,Date.now()]);
+    const conversationState=await readConversationState(this.db,conversationId);
+    const candidates = await this.db.all<Quote>("SELECT * FROM commercial_quotes WHERE conversation_id=? AND offer_id=? AND offer_version=? AND status='presented' AND expires_at>? ORDER BY created_at DESC,id DESC",[conversationId,offer.id,offer.updated_at,Date.now()]);
+    const latest=await this.db.first<{id:string}>('SELECT id FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',[conversationId]);
+    const existing=candidates.find(q=>q.id===latest?.id&&!conversationState?.blockedQuoteIds.includes(q.id));
     const id = existing?.id ?? crypto.randomUUID();
     const snapshot = {offerId:offer.id,name:offer.name,category:offer.category,currency:'PEN',priceMinor:offer.price_minor!,advanceMinor:offer.advance_minor!,balanceMinor:offer.price_minor!-offer.advance_minor!};
-    if (!existing) await this.db.run('INSERT INTO commercial_quotes(id,conversation_id,offer_id,offer_version,snapshot,created_at,expires_at) VALUES(?,?,?,?,?,?,?)', [id,conversationId,offer.id,offer.updated_at,JSON.stringify(snapshot),Date.now(),Date.now()+24*60*60_000]);
+    if (!existing) await this.db.run('INSERT INTO commercial_quotes(id,conversation_id,offer_id,offer_version,snapshot,created_at,expires_at) VALUES(?,?,?,?,?,MAX(?,COALESCE((SELECT MAX(created_at)+1 FROM commercial_quotes WHERE conversation_id=?),0)),?)', [id,conversationId,offer.id,offer.updated_at,JSON.stringify(snapshot),Date.now(),conversationId,Date.now()+24*60*60_000]);
+    if(conversationState)await bindConversationProposal(this.db,conversationId,id,offer.id);
     return {quoteId:id,...snapshot,category:'',modality:offer.modality,description:publicDescription(offer.description,offer.category),message:'Presenta brevemente el servicio, modalidad, total, adelanto y saldo y espera confirmación expresa del costo. El pago no confirma la cita.'};
   }
   async accept(conversationId: string, quoteId: string) {
@@ -108,6 +114,9 @@ export class CommerceRepo {
     };
     if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]))return block('safety_handoff_pending');
     const q = current;
+    const conversationState=await readConversationState(this.db,conversationId);
+    if(conversationState&&(conversationState.blockedQuoteIds.includes(quoteId)||conversationState.proposal?.id!==quoteId))return block('quote_changed');
+    if(conversationState?.owner.kind==='team')return block('human_responsibility');
     if (!q || q.expires_at <= Date.now()) return block('quote_not_available');
     const offer = await this.get(q.offer_id);
     if(offer){const policyBlock=await quoteAdvice(this,conversationId,offer);if(policyBlock)return block(policyBlock.error,policyBlock.message);}
@@ -135,7 +144,7 @@ export class CommerceRepo {
     const previousAssistant=await this.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') AND created_at<? ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId,last.created_at]);
     const previousAssistantText=previousAssistant?.content??'';
     const evidence=currentUnderstanding?.action?.evidence??last.content;
-    const accepts=contextualRequest
+    const accepts=conversationState?paymentPermission(conversationState,last.content,currentUnderstanding,last.id,q.id).allowed:contextualRequest
       ? contextualAcceptanceAllowed(previousAssistantText,evidence)
       : fallbackAcceptance(previousAssistantText,last.content);
     if(!accepts)return block('explicit_acceptance_required','Presenta el servicio, total, adelanto y saldo y solicita aceptación expresa en un turno posterior.');

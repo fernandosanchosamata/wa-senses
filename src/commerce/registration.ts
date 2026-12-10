@@ -2,9 +2,10 @@ import { Db } from '../db/client';
 import { subjectIn } from './advice';
 import type { ConversationUnderstanding } from './understanding';
 import { isInformationQuestion } from '../contacts/collection';
+import { readConversationState, saveConversationRegistration } from './conversation-state';
 
 type Pending='recipient'|'patientName'|'patientSurname'|'contactName'|'contactSurname'|'relationship'|'contact'|'otherContact';
-interface Registration {
+export interface Registration {
  quoteId:string;recipient?:'self'|'other';patientName?:string;contactName?:string;
  patientGivenName?:string;contactGivenName?:string;
  relationship?:string;contact?:string;contactConfirmed?:boolean;pending?:Pending;done?:boolean;declined?:boolean;
@@ -123,9 +124,11 @@ function correctionFrom(state:Registration,text:string,facts:ConversationUnderst
 export async function registrationTurn(db:Db,conversationId:string,text:string,start=false):Promise<string|undefined>{
  const q=await db.first<{id:string}>("SELECT id FROM commercial_quotes q WHERE conversation_id=? AND status='accepted' AND NOT EXISTS(SELECT 1 FROM commercial_quotes newer WHERE newer.conversation_id=q.conversation_id AND newer.created_at>q.created_at) ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
  if(!q)return;
+ const canonical=await readConversationState(db,conversationId);
+ if(canonical?.blockedQuoteIds.includes(q.id))return;
  const row=await db.first<{metadata:string|null}>('SELECT metadata FROM conversations WHERE id=?',[conversationId]);
  let metadata:Record<string,unknown>={};try{metadata=JSON.parse(row?.metadata??'{}');}catch{/* Legacy metadata. */}
- const saved=metadata.commercialRegistration as Registration|undefined;
+ const saved=canonical?.registration??metadata.commercialRegistration as Registration|undefined;
  let state:Registration=saved?.quoteId===q.id?{...saved}:{quoteId:q.id};
  // Restore only the patient/contact of this exact proposal, not another lead.
  const lead=await db.first<{name:string|null;metadata:string|null}>("SELECT name,metadata FROM leads WHERE id=? AND conversation_id=?",[`quote:${q.id}`,conversationId]);
@@ -134,14 +137,14 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  const contact=typeof leadData.contact_name==='string'?fullName(leadData.contact_name):undefined;
  if(!state.patientName&&patient)state.patientName=patient;
  if(!state.contactName&&contact)state.contactName=contact;
- const storedUnderstanding=metadata.conversationUnderstanding as ConversationUnderstanding|undefined;
+ const storedUnderstanding=canonical?.interpretation??metadata.conversationUnderstanding as ConversationUnderstanding|undefined;
  const latest=await db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
  const understanding=storedUnderstanding?.messageId===latest?.id?storedUnderstanding:undefined;
  const facts=understanding?.facts;
  if(facts?.registrationDeferred&&facts.registrationDeferred.messageId===latest?.id){
   state.declined=facts.registrationDeferred.value==='true';
   if(state.declined){
-   await save(db,conversationId,state);
+   await save(db,conversationId,state,canonical?.revision,latest?.id);
    return 'De acuerdo 💙. Podemos resolver tus dudas y completar los datos más adelante.';
   }
  }
@@ -181,7 +184,7 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
   Object.assign(state,correction.changes);
   if(state.recipient==='self'&&state.patientName)state.contactName=state.patientName;
   if(!correction.incomplete){
-   await save(db,conversationId,state);
+   await save(db,conversationId,state,canonical?.revision,latest?.id);
    return `Listo 💙. Corregí ${correction.label}. Si hay otro dato por ajustar, dímelo.`;
   }
   state.done=false;
@@ -217,7 +220,7 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  if(!start&&!understanding&&saved?.quoteId===q.id&&state.pending){
   if(/\b(no quiero (?:dar|compartir|registrar)|no guardes|no autorizo|despues|mas tarde|luego)\b/.test(n)){
    state.declined=true;
-   await save(db,conversationId,state);
+   await save(db,conversationId,state,canonical?.revision,latest?.id);
    return 'De acuerdo 💙. Podemos continuar con tus consultas y completar los datos de coordinación más adelante.';
   }
   if(isInformationQuestion(text)||/\b(muestrame|mostrar|catalogo|opciones|pague|comprobante|cancela|cancelar)\b/.test(n))return;
@@ -262,7 +265,7 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  }
  state.pending=!state.recipient?'recipient':!state.patientName?(state.patientGivenName?'patientSurname':'patientName'):!state.contactName?(state.contactGivenName?'contactSurname':'contactName'):state.recipient==='other'&&!state.relationship?'relationship':!state.contactConfirmed?(state.pending==='otherContact'?'otherContact':'contact'):undefined;
  if(!state.pending){state.done=true;}
- await save(db,conversationId,state);
+ await save(db,conversationId,state,canonical?.revision,latest?.id);
  if(state.done){
   const payment=await db.first<{id:string;status:string}>('SELECT id,status FROM commercial_payments WHERE quote_id=? AND conversation_id=?',[q.id,conversationId]);
   const receipt=payment?await db.first('SELECT id FROM payment_receipts WHERE payment_id=? AND conversation_id=? LIMIT 1',[payment.id,conversationId]):null;
@@ -281,7 +284,14 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  };
  return state.pending?questions[state.pending]:undefined;
 }
-async function save(db:Db,conversationId:string,state:Registration){
+async function save(db:Db,conversationId:string,state:Registration,revision?:number,messageId?:string){
+ if(await readConversationState(db,conversationId)){
+   const committed=await saveConversationRegistration(db,conversationId,state,revision,messageId);
+   if(!committed)throw new Error('Stale registration transition');
+   await db.run("UPDATE leads SET name=?,contact=?,metadata=json_patch(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,json(?)),updated_at=? WHERE id=? AND conversation_id=? AND EXISTS(SELECT 1 FROM conversations WHERE id=? AND json_extract(metadata,'$.conversationState.revision')=?)",
+    [state.patientName??null,state.contactConfirmed?state.contact??null:null,JSON.stringify({patient_name:state.patientName??null,contact_name:state.contactName??null,relationship:state.recipient==='self'?'Paciente':state.relationship??null,recipient:state.recipient??null,contact_confirmed:state.contactConfirmed?'true':'false'}),Date.now(),`quote:${state.quoteId}`,conversationId,conversationId,committed.revision]);
+   return;
+ }
  await db.d1.batch([
   db.d1.prepare("UPDATE conversations SET metadata=json_set(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,'$.commercialRegistration',json(?)) WHERE id=?").bind(JSON.stringify(state),conversationId),
   db.d1.prepare("UPDATE leads SET name=?,contact=?,metadata=json_patch(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,json(?)),updated_at=? WHERE id=? AND conversation_id=?").bind(state.patientName??null,state.contactConfirmed?state.contact??null:null,JSON.stringify({patient_name:state.patientName??null,contact_name:state.contactName??null,relationship:state.recipient==='self'?'Paciente':state.relationship??null,recipient:state.recipient??null,contact_confirmed:state.contactConfirmed?'true':'false'}),Date.now(),`quote:${state.quoteId}`,conversationId),

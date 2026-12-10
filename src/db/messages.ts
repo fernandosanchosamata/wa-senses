@@ -1,5 +1,6 @@
 import { Db } from "./client";
 import { recordPipelineInterest } from '../commerce/pipeline';
+import { recordConversationOutput } from '../commerce/conversation-state';
 
 export type MessageRole = "user" | "assistant" | "tool" | "owner";
 
@@ -40,12 +41,15 @@ export class MessagesRepo {
   ): Promise<string> {
     const id = crypto.randomUUID();
     const createdAt = opts.createdAt ?? Date.now();
-    await this.db.run(
+    // The DB orders events even if concurrent turns share a millisecond or the
+    // host clock moves backwards. Explicit timestamps remain available for replays.
+    const timestamp=opts.createdAt===undefined?'MAX(?, COALESCE((SELECT MAX(created_at)+1 FROM messages WHERE conversation_id=?),0))':'?';
+    const inserted=await this.db.first<{created_at:number}>(
       `INSERT INTO messages (
         id, conversation_id, role, content, tool_calls, model_used,
         input_tokens, output_tokens, cached_input_tokens,
         audio_seconds, image_count, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${timestamp}) RETURNING created_at`,
       [
         id,
         conversationId,
@@ -59,9 +63,11 @@ export class MessagesRepo {
         opts.audioSeconds ?? null,
         opts.imageCount ?? null,
         createdAt,
+        ...(opts.createdAt===undefined?[conversationId]:[]),
       ],
     );
-    if(role==='user')await recordPipelineInterest(this.db,conversationId,id,content,createdAt);
+    if(role==='user')await recordPipelineInterest(this.db,conversationId,id,content,inserted?.created_at??createdAt);
+    if(role==='assistant')await recordConversationOutput(this.db,conversationId,id,content,opts.toolCalls);
     return id;
   }
 

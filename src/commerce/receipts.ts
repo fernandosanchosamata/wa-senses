@@ -5,6 +5,7 @@ import { downloadMedia } from '../media/download';
 import { unmaskTelegramToken } from '../telegramFiles';
 import { refreshCommercialSummary } from './lead-summary';
 import { SettingsRepo } from '../db/settings';
+import { readConversationState } from './conversation-state';
 
 export const receiptFields=z.object({
   imageIndex:z.number().int().min(0).max(3).default(0),
@@ -43,7 +44,8 @@ export async function saveReceipt(env:Env,conversationId:string,context:ReceiptC
     if(!tokens(expected).some(name=>visible.includes(name)))issues.push('recipient_mismatch');
   }
   // Financial interpretation and validation belong exclusively to the human team.
-  const payment=await db.first<{id:string;amount_minor:number}>("SELECT id,amount_minor FROM commercial_payments WHERE conversation_id=? AND status='pending' ORDER BY created_at DESC LIMIT 1",[conversationId]);
+  const state=await readConversationState(db,conversationId);
+  const payment=await db.first<{id:string;amount_minor:number}>("SELECT id,amount_minor FROM commercial_payments WHERE conversation_id=? AND status='pending' AND (?=0 OR quote_id=?) ORDER BY created_at DESC LIMIT 1",[conversationId,state?1:0,state?.proposal?.id??'']);
   if(prior){
     await db.run('UPDATE payment_receipts SET amount_minor=?,currency=?,recipient=?,paid_date=?,paid_time=?,operation=?,method=?,issues=? WHERE id=? AND amount_minor IS NULL',[amount,fields.currency,fields.recipient?.trim()||null,fields.date?.trim()||null,fields.time?.trim()||null,fields.operation?.trim()||null,fields.method?.trim()||null,JSON.stringify(issues),prior.id]);
     return {receiptId:prior.id,status:prior.status,issues};
