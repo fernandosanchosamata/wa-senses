@@ -54,6 +54,31 @@ const savedState=async()=>{
 };
 
 describe('Registro administrativo — reutilización y correcciones',()=>{
+  it('combina el apellido del turno actual con el nombre de contacto si es la paciente',async()=>{
+    const quoteId=await acceptedQuote();
+    await seedState(quoteId,{recipient:'self',contactGivenName:'Ana',pending:'patientSurname'});
+    await answerWithUnderstanding('Torres',{patientSurname:'Torres'});
+    expect(await registrationTurn(repo.db,conv,'Torres')).toContain('WhatsApp');
+    expect(await savedState()).toMatchObject({patientName:'Ana Torres',contactName:'Ana Torres',pending:'contact'});
+    expect(await repo.db.first('SELECT name FROM leads WHERE id=?',['quote:'+quoteId])).toMatchObject({name:'Ana Torres'});
+  });
+
+  it('completa el contacto de un tercero sin modificar el nombre del paciente',async()=>{
+    const quoteId=await acceptedQuote();
+    await seedState(quoteId,{recipient:'other',patientName:'Luis Díaz',contactGivenName:'Ana',pending:'contactSurname'});
+    await answerWithUnderstanding('Torres',{contactSurname:'Torres'});
+    await registrationTurn(repo.db,conv,'Torres');
+    expect(await savedState()).toMatchObject({patientName:'Luis Díaz',contactName:'Ana Torres',pending:'relationship'});
+  });
+
+  it('no usa el nombre del contacto para completar el apellido de otro paciente',async()=>{
+    const quoteId=await acceptedQuote();
+    await seedState(quoteId,{recipient:'other',contactGivenName:'Ana',pending:'patientSurname'});
+    await answerWithUnderstanding('Torres',{patientSurname:'Torres'});
+    await registrationTurn(repo.db,conv,'Torres');
+    expect((await savedState())?.patientName).toBeUndefined();
+  });
+
   it('reutiliza los datos confirmados y no vuelve a pedir el nombre',async()=>{
     const quoteId=await acceptedQuote();
     await seedState(quoteId,{recipient:'self',patientName:'Ana Torres',patientGivenName:'Ana',contactName:'Ana Torres',contact:'+51900000001',contactConfirmed:true});

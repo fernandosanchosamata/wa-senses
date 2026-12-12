@@ -51,7 +51,7 @@ export function catalogReply(value:unknown, informationOnly=false):string|undefi
   const single=result.matches.length===1?result.matches[0]:undefined;
   const closing=single
     ? !single.block&&single.audienceStatus!=='pending'&&typeof single.priceMinor==='number'&&typeof single.advanceMinor==='number'
-      ? '¿Tienes alguna duda sobre el servicio o deseas continuar con la contratación? 😊'
+      ? '¿Tienes alguna duda sobre el servicio? 😊'
       : '¿Qué te gustaría saber sobre este servicio?'
     : '¿Sobre qué opción te gustaría saber más?';
   return publicCommercialText(`${sameService?'Información de '+result.matches[0].name:'Estos son los servicios con público confirmado'}:\n\n${body}${result.pendingCount?'\n\nHay otros servicios pendientes de confirmar; no los incluyo como opciones disponibles.':''}\n\n${result.humanPricing?'Puedes preguntarme más sobre los servicios. Tu contratación será revisada por el call center.':result.needsAge?(result.requestedAudience==='children'?'¿Qué edad tiene el niño o la niña? Así puedo filtrar las opciones por edad.':'¿Qué edad tiene la persona que recibirá la atención?'):closing}`);

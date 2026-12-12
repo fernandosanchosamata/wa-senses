@@ -38,6 +38,10 @@ const harnessState = vi.hoisted(() => ({
   llmQueue: [] as unknown[],
   llmCalls: [] as unknown[],
   llmErrors: [] as string[],
+  interpretMs: null as number | null,
+  generateMs: null as number | null,
+  attempts: [] as Array<{ phase: string; finishReason: string; steps: number }>,
+  knowledgeInjected: false,
   knowledgeCalls: [] as unknown[],
   knowledge: undefined as unknown,
 }));
@@ -71,10 +75,35 @@ vi.mock("../../src/replies/sender", () => ({
 // this module body evaluates (a shared top-level const would be in TDZ).
 
 vi.mock("../../src/llm/runTurn", async (importOriginal) => {
-  if (process.env.EVAL_MODE === "live") return await importOriginal();
+  function recordKnowledge(system: unknown) {
+    const source = harnessState.knowledge as { system?: string } | null;
+    if (source?.system && Array.isArray(system) &&
+        system.some(message => message.role === "system" && message.content === source.system)) {
+      harnessState.knowledgeInjected = true;
+    }
+  }
+  if (process.env.EVAL_MODE === "live") {
+    const real = await importOriginal<typeof import("../../src/llm/runTurn")>();
+    const { FREE_MODEL_MS } = await import("../../scripts/eval/free-fallback");
+    return { ...real, runLlmTurn: async (args: Parameters<typeof real.runLlmTurn>[0]) => {
+      recordKnowledge(args.system);
+      const started = Date.now();
+      try {
+        return await real.runLlmTurn({
+          ...args,
+          timeoutMs: process.env.EVAL_GEMINI === "1" ? 120_000 : process.env.EVAL_FREE === "1" ? FREE_MODEL_MS : args.timeoutMs,
+          onAttempt: event => harnessState.attempts.push(event),
+        });
+      } finally {
+        harnessState.generateMs = (harnessState.generateMs ?? 0) + Date.now() - started;
+      }
+    } };
+  }
   return {
     isReadOnlyTool: (name: string) => ['searchKb', 'catalogQuery', 'getPaymentStatus'].includes(name),
     runLlmTurn: vi.fn(async (args: unknown) => {
+      recordKnowledge((args as { system?: unknown }).system);
+      harnessState.attempts.push({ phase: "simulated", steps: 0, finishReason: "scripted" });
       harnessState.llmCalls.push(args);
       const next = harnessState.llmQueue.shift();
       if (next === undefined) {
@@ -98,6 +127,63 @@ vi.mock("../../src/llm/capabilities", () => ({
 }));
 
 vi.mock("../../src/llm/provider", async (importOriginal) => {
+  if (process.env.EVAL_MODE === "live" && process.env.EVAL_GEMINI === "1") {
+    const original = await importOriginal<typeof import("../../src/llm/provider")>();
+    const { geminiModel, GEMINI_BOT } = await import("../../scripts/eval/gemini");
+    const apiKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+    const model = geminiModel(apiKey, GEMINI_BOT);
+    return {
+      ...original,
+      createModel: () => ({ model, modelId: GEMINI_BOT, supportsPromptCache: false, provider: "google" }),
+      fallbackModel: () => null,
+      llmCredentialValues: () => [apiKey],
+    };
+  }
+  if (process.env.EVAL_MODE === "live" && process.env.EVAL_FREE === "1") {
+    const { FALLBACK_MODEL, KILO_BASE, kiloOnly } = await import("../../scripts/eval/free-fallback");
+    if (kiloOnly(process.env)) {
+      const original = await importOriginal<typeof import("../../src/llm/provider")>();
+      const { createOpenAI } = await import("@ai-sdk/openai");
+      const apiKey = process.env.KILO_API_KEY!.trim();
+      const model = createOpenAI({ apiKey, baseURL: KILO_BASE,
+        fetch: (...args) => globalThis.fetch(...args) }).chat(FALLBACK_MODEL);
+      return {
+        ...original,
+        createModel: () => ({ model, modelId: FALLBACK_MODEL, supportsPromptCache: false, provider: "openai" }),
+        fallbackModel: () => null,
+        llmCredentialValues: () => [apiKey],
+      };
+    }
+  }
+  if (process.env.EVAL_MODE === "live" && process.env.EVAL_CLOUDFLARE === "1") {
+    const original = await importOriginal<typeof import("../../src/llm/provider")>();
+    const { createOpenAI } = await import("@ai-sdk/openai");
+    const apiKey = process.env.CLOUDFLARE_API_TOKEN ?? "";
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? "";
+    const model = createOpenAI({ apiKey, baseURL: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`,
+      fetch: (...args) => globalThis.fetch(...args) }).chat("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+    return {
+      ...original,
+      createModel: () => ({ model, modelId: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        supportsPromptCache: false, provider: "openai" }),
+      fallbackModel: () => null,
+      llmCredentialValues: () => [apiKey],
+    };
+  }
+  if (process.env.EVAL_MODE === "live" && process.env.EVAL_GROQ === "1") {
+    const original = await importOriginal<typeof import("../../src/llm/provider")>();
+    const { createOpenAI } = await import("@ai-sdk/openai");
+    const apiKey = process.env.GROQ_API_KEY ?? "";
+    const model = createOpenAI({ apiKey, baseURL: "https://api.groq.com/openai/v1",
+      fetch: (...args) => globalThis.fetch(...args) }).chat("openai/gpt-oss-120b");
+    return {
+      ...original,
+      createModel: () => ({ model, modelId: "openai/gpt-oss-120b",
+        supportsPromptCache: false, provider: "openai" }),
+      fallbackModel: () => null,
+      llmCredentialValues: () => [apiKey],
+    };
+  }
   if (process.env.EVAL_MODE === "live") return await importOriginal();
   return {
     createModel: () => ({
@@ -112,7 +198,20 @@ vi.mock("../../src/llm/provider", async (importOriginal) => {
 });
 
 vi.mock("../../src/commerce/understanding", async (importOriginal) => {
-  if (process.env.EVAL_MODE === "live") return await importOriginal();
+  if (process.env.EVAL_MODE === "live") {
+    const real = await importOriginal<typeof import("../../src/commerce/understanding")>();
+    const { FREE_MODEL_MS } = await import("../../scripts/eval/free-fallback");
+    const understandConversation: typeof real.understandConversation = async (env, db, id, state, llm) => {
+      const started = Date.now();
+      try {
+        return await real.understandConversation(env, db, id, state, llm,
+          process.env.EVAL_GEMINI === "1" ? 120_000 : process.env.EVAL_FREE === "1" ? FREE_MODEL_MS : undefined);
+      } finally {
+        harnessState.interpretMs = Date.now() - started;
+      }
+    };
+    return { ...real, understandConversation };
+  }
   return {
     understandConversation: vi.fn(async (_env: unknown, db: any, conversationId: string, adviceState: any) => {
     const queued = harnessState.understandingQueue.shift();
@@ -345,14 +444,22 @@ function liveBindings(): Record<string, string> {
     "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GOOGLE_API_KEY",
     "OPENROUTER_API_KEY", "LLM_PROVIDER", "LLM_FALLBACK_PROVIDER", "LLM_FALLBACK_MODEL",
     "ANTHROPIC_MODEL_FAST", "ANTHROPIC_MODEL_SMART", "OPENAI_MODEL_FAST", "OPENAI_MODEL_SMART",
-    "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL",
+    "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENROUTER_BASE_URL",
+    "OPENROUTER_MODEL_FAST", "OPENROUTER_MODEL_SMART",
   ];
   const picked: Record<string, string> = { TURN_TRACE: "1" };
   for (const key of keys) {
     const value = process.env[key];
     if (value) picked[key] = value;
   }
-  if (process.env.EVAL_MODEL) {
+  const provider = process.env.LLM_PROVIDER ??
+    (process.env.OPENROUTER_API_KEY ? "openrouter" :
+      process.env.EVAL_MODEL || (!process.env.ANTHROPIC_API_KEY && process.env.OPENAI_API_KEY) ? "openai" : "anthropic");
+  picked.LLM_PROVIDER = provider;
+  if (provider === "openrouter") {
+    picked.OPENROUTER_MODEL_FAST = process.env.EVAL_MODEL ?? process.env.OPENROUTER_MODEL_FAST ?? "openai/gpt-4.1-mini";
+    picked.OPENROUTER_MODEL_SMART = process.env.EVAL_MODEL ?? process.env.OPENROUTER_MODEL_SMART ?? picked.OPENROUTER_MODEL_FAST;
+  } else if (process.env.EVAL_MODEL && provider === "openai") {
     picked.OPENAI_MODEL_FAST = process.env.EVAL_MODEL;
     picked.OPENAI_MODEL_SMART = process.env.EVAL_MODEL;
     picked.LLM_PROVIDER = "openai";
@@ -384,6 +491,10 @@ export interface TurnResult {
   sends: CapturedSend[];
   llmCalled: boolean;
   knowledgeCalled: boolean;
+  knowledgeInjected: boolean;
+  interpretMs?: number | null;
+  generateMs?: number | null;
+  attempts: typeof harnessState.attempts;
   assistantToolCalls: unknown[];
   payments: number;
   quotes: number;
@@ -423,7 +534,10 @@ export async function runScenarioTurn(
   harnessState.outbox.length = 0;
   harnessState.llmCalls.length = 0;
   harnessState.llmErrors.length = 0;
+  harnessState.interpretMs = harnessState.generateMs = null;
+  harnessState.attempts.length = 0;
   harnessState.knowledgeCalls.length = 0;
+  harnessState.knowledgeInjected = false;
   harnessState.knowledge = options.knowledge;
 
   if (options.understanding) harnessState.understandingQueue.push(options.understanding);
@@ -443,6 +557,9 @@ export async function runScenarioTurn(
     ...scenario.agent.state,
     pendingMessages: [{ text, receivedAt: Date.now() }],
   });
+  const before = await scenario.db.first<{ id: number }>(
+    "SELECT COALESCE(MAX(rowid),0) AS id FROM messages WHERE conversation_id=?", [scenario.conversationId],
+  );
   await scenario.agent.processBuffer();
 
   const sends = [...harnessState.outbox];
@@ -450,8 +567,8 @@ export async function runScenarioTurn(
     tool_calls: string | null; model_used: string | null;
     input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null;
   }>(
-    "SELECT tool_calls,model_used,input_tokens,output_tokens,cached_input_tokens FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",
-    [scenario.conversationId],
+    "SELECT tool_calls,model_used,input_tokens,output_tokens,cached_input_tokens FROM messages WHERE conversation_id=? AND role='assistant' AND rowid>? ORDER BY rowid DESC LIMIT 1",
+    [scenario.conversationId, before?.id ?? 0],
   );
   let assistantToolCalls: unknown[] = [];
   try {
@@ -481,6 +598,10 @@ export async function runScenarioTurn(
     reply: lastSendText(sends),
     sends,
     llmCalled: harnessState.llmCalls.length > 0 || !!assistant?.model_used,
+    interpretMs: harnessState.interpretMs,
+    generateMs: harnessState.generateMs,
+    attempts: [...harnessState.attempts],
+    knowledgeInjected: harnessState.knowledgeInjected,
     knowledgeCalled: harnessState.knowledgeCalls.length > 0,
     assistantToolCalls,
     payments: payments?.n ?? 0,

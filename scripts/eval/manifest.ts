@@ -74,6 +74,8 @@ export function buildManifest(input: {
     commit,
     dirty,
     promptHash: sha256(
+      hashFile("src/agent.ts") +
+      hashFile("scripts/eval-bot-live.ts") +
       hashFile("src/system-prompt.ts") +
       hashFile("src/settings-loader.ts") +
       hashFile("src/businessContext.ts"),
@@ -82,6 +84,9 @@ export function buildManifest(input: {
     catalogHash: sha256(JSON.stringify(input.catalog)),
     scenariosHash: sha256(
       hashFile("scripts/eval/senses-scenarios.ts") +
+      hashFile("scripts/eval/knowledge.ts") +
+      hashFile("scripts/eval/diagnostics.ts") +
+      (input.models.provider === "gemini" ? hashFile("scripts/eval/gemini.ts") : "") +
       hashFile("test/fixtures/eval-scenarios.json"),
     ),
     models: input.models,

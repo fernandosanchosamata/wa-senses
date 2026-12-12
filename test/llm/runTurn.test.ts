@@ -35,6 +35,39 @@ describe("runLlmTurn", () => {
     generateTextMock.mockReset();
   });
 
+  it.each(["acceptQuote", "handoffHuman", "sendNotification"])("no repite %s tras una escritura incierta", async name => {
+    const execute = vi.fn();
+    streamTextMock.mockImplementation(options => ({
+      ...streamOk(""),
+      textStream: (async function* () {
+        await options.tools[name].execute({});
+        yield "";
+      })(),
+    }));
+    const result = await runLlmTurn({ ...ARGS, tools: { [name]: { execute } } });
+    expect(result.incomplete).toBe(true);
+    expect(result.text).toContain("Tu solicitud puede haberse registrado");
+    expect(execute).toHaveBeenCalledOnce();
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("registra seis pasos agotados y recupera solo con herramientas de lectura", async () => {
+    const onAttempt = vi.fn();
+    const steps = Array.from({ length: 6 }, () => ({toolCalls: [{ toolName: "searchKb" }]}));
+    streamTextMock.mockImplementation(options => {
+      expect(options.stopWhen({ steps })).toBe(true);
+      return { ...streamOk(""), steps: Promise.resolve(steps), finishReason: Promise.resolve("tool-calls") };
+    });
+    generateTextMock.mockResolvedValue({ text: "recuperada", steps: [], finishReason: "stop", usage: {} });
+    const result = await runLlmTurn({ ...ARGS, onAttempt, tools: {searchKb: {}, acceptQuote: {}, handoffHuman: {}} });
+    expect(Object.keys(generateTextMock.mock.calls[0][0].tools)).toEqual(["searchKb"]);
+    expect(result.text).toBe("recuperada");
+    expect(onAttempt.mock.calls.map(([event]) => event)).toEqual([
+      {phase: "stream", steps: 6, finishReason: "tool-calls"},
+      {phase: "retry", steps: 0, finishReason: "stop"},
+    ]);
+  });
+
   it("usa streamText cuando el stream produce texto", async () => {
     streamTextMock.mockImplementation(() => streamOk("buen día"));
     const r = await runLlmTurn(ARGS);

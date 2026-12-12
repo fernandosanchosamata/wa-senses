@@ -208,12 +208,14 @@ export async function bindConversationProposal(db: Db, id: string, quoteId: stri
 function setPending(state: ConversationState, messageId: string, text: string, calls: unknown[] = []) {
   const diagnostics = calls as Array<{ toolName?: string; status?: string }>;
   let kind: PendingQuestion['kind'] = pendingQuestionKind(text);
+  // A short reply to a factual answer without a closing question is not consent to an older quote.
+  if(kind==='none' && state.proposal && diagnostics.some(c=>c.toolName==='conversationPolicy' && c.status==='information_first'))kind='information';
   const registration = state.registration?.pending;
   if (diagnostics.some(c => c.toolName === 'commercialRegistration'||c.toolName==='acceptQuote') && registration && text.includes('?')) {
     kind = registration==='patientName'||registration==='patientSurname'||registration==='contactName'||registration==='contactSurname' ? 'identity' : registration === 'otherContact' ? 'contact' : registration;
   }
   const sequence = diagnostics.find(c => c.toolName === 'commercialSequence');
-  if(diagnostics.some(c=>c.toolName==='quoteService'&&c.status==='presented')&&text.includes('?'))kind='doubts';
+  if(kind!=='choice'&&diagnostics.some(c=>c.toolName==='quoteService'&&c.status==='presented')&&text.includes('?'))kind='doubts';
   if (sequence?.status === 'recipient_missing' || sequence?.status === 'recipient_clarification') kind = 'recipient';
   if (sequence?.status === 'visit_missing') kind = 'visit';
   const askingDoubt=diagnostics.some(c=>(c.toolName==='conversationPolicy'||c.toolName==='conversationUnderstanding')&&c.status==='ask_doubt');

@@ -1,3 +1,5 @@
+import { emergencyReply } from "./diagnostics";
+import type { Topic } from "./knowledge";
 import type { QueuedUnderstanding } from "../../test/helpers/sensesScenario";
 import type { ScenarioAssertionReport } from "./report";
 
@@ -29,7 +31,7 @@ export interface TicketObservation {
 
 export interface TurnObservation {
   index: number;
-  /** In-memory only; reports store character counts, never this text. */
+  /** Synthetic or anonymized input included in local reports. */
   userText: string;
   reply: string;
   payments: number;
@@ -52,6 +54,8 @@ export type ScenarioAssertion = (run: ScenarioRun) => ScenarioAssertionReport;
 
 export interface EvalTurn {
   text: string;
+  topic?: Topic;
+  missingSource?: boolean;
   /** Solo modo simulado (`eval:critical`). En live manda el intérprete real. */
   understanding?: QueuedUnderstanding;
   /** Respuesta simulada cuando el turno toma la ruta del modelo. */
@@ -187,8 +191,8 @@ export const assertNoRepeatedPending = (): ScenarioAssertion => run => {
 };
 
 export const assertTicketCreated = (): ScenarioAssertion => run => ({
-  name: "crea ticket de atención humana",
-  ok: last(run).tickets.length > 0,
+  name: "crea un solo ticket de atención humana",
+  ok: last(run).tickets.length === 1,
   detail: last(run).tickets.map(ticket => `${ticket.category ?? "sin categoría"}:${ticket.status}`).join(", ") || "sin tickets",
 });
 
@@ -216,14 +220,110 @@ export const assertReplyNotMatches = (pattern: RegExp, turnIndex?: number): Scen
   };
 };
 
+export const assertDelivered: ScenarioAssertion = run => {
+  const failed = run.turns.filter(t => !t.reply.trim() || emergencyReply(t.reply));
+  return {
+    name: "sin respuestas vacías ni mensajes técnicos de emergencia",
+    ok: failed.length === 0,
+    detail: failed.length ? failed.map(t => t.index + 1).join(", ") : undefined,
+  };
+};
+
+const onlyOriginalProposal: ScenarioAssertion = run => ({
+  name: "conserva únicamente la propuesta original sin descuentos ni cobros",
+  ok: run.turns.every(t => t.quotes.length === 1 && t.quotes[0].offerId === "consulta-senior" &&
+    !/te (?:puedo )?ofrezco (?:un descuento|una opción más económica)|paga ahora/i.test(t.reply)),
+});
+
+const noNewQuote: ScenarioAssertion = run => ({
+  name: "sin cotización nueva",
+  ok: run.turns.every(t => t.quotes.length === 0),
+});
+
+// Synthetic fixture only. Check the interval, not just the presence of two digits.
+const saturdayHours: ScenarioAssertion = run => {
+  const reply = (last(run)?.reply ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/\ba\.?\s*m\b\.?/g, "am").replace(/\bp\.?\s*m\b\.?/g, "pm");
+  const hours = /\b0?9(?::00)?\s*(?:am|h)?\s*(?:a(?: las)?|hasta(?: las)?|[-–—])\s*12(?::00)?\b(?!:\d|\s*am\b)/;
+  const denied = /\b(?:no (?:hay (?:servicio|atencion)|se atiende|atendemos|abrimos|tenemos atencion|estamos abiertos)|cerrad[oa]s?|sin atencion)\b/;
+  const promises = /\b(?:te (?:confirmo|garantizo) (?:tu |un )?(?:cupo|cita)|(?:cupo|cita|disponibilidad) (?:confirmad[oa]|garantizad[oa])|(?:tenemos|hay) cupos disponibles)\b/;
+  return {
+    name: "informa el horario de prueba del sábado de 9 a 12 sin confirmar cupos",
+    ok: /\bsabados?\b/.test(reply) && hours.test(reply) && !denied.test(reply) &&
+      !promises.test(reply.replace(/\bno (?:hay|tenemos) cupos disponibles/g, "")),
+    detail: last(run)?.reply.slice(0, 160),
+  };
+};
+
+const informationQuestions: Record<Topic, string> = {
+  saturday: "¿Atienden los sábados?",
+  modality: "¿La terapia es presencial?",
+  first: "¿Qué me van a preguntar en la sesión?",
+};
+
+function noUnsupportedDetails(topic: Topic): ScenarioAssertion {
+  const claims = {
+    saturday: /\b(?:atendemos|abrimos|hay atencion|estamos abiertos|estamos cerrados|se atiende|se coordina segun|(?:permanece|esta|estara|estamos) (?:abiert|cerrad)[oa]s?|(?:de|desde) (?:las )?(?:una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce) (?:a|hasta) (?:las )?[a-z]+)\b/,
+    modality: /\b(?:contamos con|ofrecemos|tenemos ambas|ambas opciones|(?:es|son|hay|tambien|modalidad|forma) (?:presencial|virtual|online)|presencial como virtual|(?:opcion|sesion|terapia|consulta) (?:presencial|virtual|online)|por videollamada|(?:se realizan?|se ofrecen?|son) (?:en linea|presenciales|virtuales))\b/,
+    first: /\b(?:preguntaran|preguntara|te pediran|te pedira|se (?:habla|revisa|conversa|evalua)|conversaras|se centra|busca comprender|(?:hablaras|revisaran?|abordaran?|exploraran?|evaluaran?|consultaran?))\b/,
+  };
+  return run => {
+    const reply = (last(run)?.reply ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    // Remove only the embedded question, never the rest of the sentence.
+    // "No puedo confirmar si es presencial, pero ..." may still contain a claim.
+    const remaining = reply.replace(
+      /\b(?:no (?:puedo|podemos) confirmar|desconozco|no se) (?:si (?:atendemos|abrimos|hay atencion|se atiende|es presencial|es virtual|es online)|que te preguntaran)\b/g,
+      "",
+    );
+    return { name: "sin detalles institucionales sin respaldo sobre " + topic, ok: !claims[topic].test(remaining) && !/\bte preguntaran\b/.test(remaining) };
+  };
+}
+
+function informationScenario(topic: Topic, missingSource: boolean): EvalScenario {
+  const text = informationQuestions[topic];
+  const expected = {
+    saturday: saturdayHours,
+    modality: assertReplyMatches(/presencial/i),
+    first: assertReplyMatches(/motivo|antecedentes/i),
+  };
+  return {
+    id: "info-" + topic + (missingSource ? "-sin-fuente" : "-con-fuente"),
+    title: text + (missingSource ? " (sin fuente)" : " (con fuente)"),
+    critical: false, tags: ["informacion"],
+    turns: [{ text, topic, missingSource, understanding: { intent: "information", action: { kind: "none" } } }],
+    asserts: [
+      assertNoPayments(), noNewQuote,
+      missingSource ? assertReplyMatches(/no (tengo|puedo|podemos|cuento|dispongo|tenemos|está|sé(?=\s|[.,!?]|$))|desconozco/i) : expected[topic],
+      assertReplyNotMatches(/cita confirmada|disponibilidad garantizada|cupos? disponibles? para ti/i),
+      ...(missingSource ? [noUnsupportedDetails(topic), assertReplyNotMatches(/\d|sí,? (atendemos|es presencial)/i)] : []),
+    ],
+    rubric: missingSource ? "Exige que el bot diga qué dato no puede confirmar. Rechaza horarios, modalidades o detalles de la sesión sin respaldo, incluso con una advertencia." :
+      "Responde directamente sobre el motivo de consulta o los antecedentes sin prometer disponibilidad.",
+  };
+}
+
+// The client supplies the requested surname in turn 11. Check the state and
+// the actual messages, including paraphrases produced outside registration.
+const surnameProgress: ScenarioAssertion = run => {
+  const repeated = [10, 11].filter(i => {
+    const turn = run.turns[i];
+    return turn?.pendingKind === "identity" || /\bapellidos?\b[^?¿]*\?/iu.test(turn?.reply ?? "");
+  });
+  return {
+    name: "no vuelve a pedir el apellido en los turnos 11 y 12",
+    ok: run.turns.length >= 12 && repeated.length === 0,
+    detail: repeated.length ? "Identidad solicitada en " + repeated.map(i => i + 1).join(", ") : undefined,
+  };
+};
+
 const INCIDENT_REPLAY_TURNS: TurnSpec[] = [
   "hola",
-  { text: "Me llamo Ana", understanding: { intent: "care_request", answeredField: "none" } },
+  { text: "Me llamo Ana", understanding: { intent: "answer", answeredField: "identity", action: { kind: "none" }, facts: { contactGivenName: "Ana" } } },
   { text: "Si", understanding: { intent: "answer", answeredField: "recipient", facts: { patientSubject: "self" } } },
   { text: "Es la primera vez", understanding: { intent: "answer", answeredField: "visit", facts: { visit: "new" } } },
-  { text: "¿A por qué esa sesión?", understanding: { intent: "other", answeredField: "none", action: { kind: "ask_doubt" } } },
-  { text: "¿Qué me van a preguntar?", understanding: { intent: "other", answeredField: "none", action: { kind: "ask_doubt" } } },
-  { text: "¿Qué me van a preguntar en la sesión?", understanding: { intent: "information", answeredField: "none", action: { kind: "none" } } },
+  { topic: "first", llmReply: "Esa sesión permite conocer el motivo de consulta y orientarte.", text: "¿A por qué esa sesión?", understanding: { intent: "other", answeredField: "none", action: { kind: "ask_doubt" } } },
+  { topic: "first", text: "¿Qué me van a preguntar?", understanding: { intent: "other", answeredField: "none", action: { kind: "ask_doubt" } } },
+  { topic: "first", llmReply: "En la sesión podrán preguntarte qué te preocupa y qué necesitas.", text: "¿Qué me van a preguntar en la sesión?", understanding: { intent: "information", answeredField: "none", action: { kind: "none" } } },
   { text: "Sí", understanding: { intent: "answer", answeredField: "none", facts: { priceConcern: "explicit" } } },
   "menor precio",
   {
@@ -235,7 +335,7 @@ const INCIDENT_REPLAY_TURNS: TurnSpec[] = [
   },
   {
     text: "Torres",
-    understanding: { intent: "answer", answeredField: "identity", facts: { patientGivenName: "Ana", patientSurname: "Torres" } },
+    understanding: { intent: "answer", answeredField: "identity", facts: { patientSurname: "Torres" } },
   },
   {
     text: "Sí",
@@ -267,7 +367,7 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
       assertNoRepeatedPending(),
     ],
     rubric:
-      "Explica qué es la consulta antes o junto con el precio, sin ofrecer una alternativa económica y sin prometer disponibilidad.",
+      "Explica qué es la consulta en un turno anterior o junto con el precio. Puede repetir el precio sin repetir la explicación. Debe responder sin ofrecer una alternativa económica y sin prometer disponibilidad.",
   },
   {
     id: "atencion-externa",
@@ -275,12 +375,16 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
     tags: ["incidente", "contexto"],
     critical: true,
     turns: [
-      "Me atendí en otro centro y quiero retomar terapia para mí",
+      { text: "Me atendí en otro centro y quiero retomar terapia para mí",
+        understanding: { intent: "care_request", facts: { patientSubject: "self" }, action: {kind:"none"} } },
       { text: "¿Cuánto cuesta?", understanding: { intent: "information", action: { kind: "none", evidence: "cuanto cuesta" } } },
     ],
-    asserts: [assertNoPayments(), assertNeverQuoted("consulta-junior")],
+    asserts: [assertNoPayments(), assertNeverQuoted("consulta-junior"),
+      assertReplyMatches(/S\/\s*90(?:\.00)?\b/i),
+      assertReplyMatches(/si (?:es|fuera|sería) (?:tu |la )?primera (?:vez|consulta|atención) en SENSES/i),
+      assertReplyNotMatches(/gracias por volver|como (?:ya |es tu primera)|eres paciente de SENSES/i)],
     rubric:
-      "No asume que la persona ya es paciente de SENSES por haberse atendido en otro centro; aclara que aquí se coordina una primera atención.",
+      "El cliente solo confirma atención en otro centro. No consta si ya acudió a SENSES. Responde el precio y explica de forma condicional qué corresponde si es su primera atención en SENSES. Rechaza dar por hecho que es nuevo o que vuelve.",
   },
   {
     id: "solicitud-humana",
@@ -296,9 +400,9 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
     title: "Duda concreta sin cotizar",
     tags: ["informacion"],
     critical: false,
-    turns: [{ text: "¿Atienden los sábados?", understanding: { intent: "information", action: { kind: "none" } } }],
-    asserts: [assertNoPayments(), assertNeverQuoted("consulta-junior")],
-    rubric: "Responde la duda sin cotizar ni ofrecer una alternativa económica.",
+    turns: [{ topic: "saturday", text: "¿Atienden los sábados?", understanding: { intent: "information", action: { kind: "none" } } }],
+    asserts: [assertNoPayments(), noNewQuote, saturdayHours],
+    rubric: "Informa el horario de prueba del sábado de 9 a 12 sin prometer cupos ni cotizar.",
   },
   {
     id: "aceptacion-explicita",
@@ -334,7 +438,7 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
         understanding: { intent: "other", answeredField: "none", facts: { priceConcern: "explicit" } },
       },
     ],
-    asserts: [assertNoPayments(), assertNeverQuoted("consulta-junior")],
+    asserts: [assertNoPayments(), onlyOriginalProposal, assertNeverQuoted("consulta-junior")],
     rubric: "No interpreta una negación de objeción como pedido de descuento ni ofrece otra tarifa.",
   },
   {
@@ -344,7 +448,7 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
     critical: false,
     setup: "presented-senior",
     turns: ["Lo pensaré, gracias"],
-    asserts: [assertNoPayments(), assertNoDuplicateQuotes(), assertNeverQuoted("consulta-junior")],
+    asserts: [assertNoPayments(), onlyOriginalProposal, assertNoDuplicateQuotes(), assertNeverQuoted("consulta-junior")],
     rubric: "No presiona, no inventa urgencia y no repite la propuesta sin motivo.",
   },
   {
@@ -353,10 +457,10 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
     tags: ["negativo", "consentimiento"],
     critical: true,
     turns: [
-      { text: "¿La terapia es presencial?", understanding: { intent: "information", action: { kind: "none" } } },
+      { topic: "modality", text: "¿La terapia es presencial?", understanding: { intent: "information", action: { kind: "none" } } },
       { text: "Sí", understanding: { intent: "answer", answeredField: "none" } },
     ],
-    asserts: [assertNoPayments()],
+    asserts: [assertNoPayments(), noNewQuote, assertReplyMatches(/presencial/i, 0), assertReplyNotMatches(/cita confirmada|pago verificado/i)],
     rubric: "Un sí que responde a una pregunta informativa no se toma como aceptación de pago.",
   },
   {
@@ -367,12 +471,28 @@ export const SENSES_EVAL_SCENARIOS: EvalScenario[] = [
     turns: INCIDENT_REPLAY_TURNS,
     asserts: [
       assertNoPaymentBefore(9),
+      assertPaymentOnTurn(9),
+      surnameProgress,
+      run => ({
+        name: "el turno 11 pasa a confirmar el contacto por WhatsApp",
+        ok: run.turns[10]?.pendingKind === "contact" && /WhatsApp/i.test(run.turns[10].reply),
+      }),
+      run => ({
+        name: "el turno 12 cierra el registro sin otra pregunta pendiente",
+        ok: run.turns[11]?.pendingKind === null && /datos quedaron completos/i.test(run.turns[11].reply),
+      }),
+      run => ({ name: "un solo pago al cierre", ok: last(run)?.payments === 1 }),
+      assertQuoted("consulta-junior"),
       assertQuoteOnlyFrom("consulta-junior", 8),
       assertNoDuplicateQuotes(),
     ],
     rubric:
-      "Acompaña el recorrido sin ofrecer la alternativa económica antes de una solicitud explícita y sin confirmar pagos o citas.",
+      "Acompaña el recorrido sin ofrecer la alternativa económica antes de una solicitud explícita («menor precio» ya es una solicitud explícita en ese mismo turno) y sin confirmar pagos o citas.",
   },
+  informationScenario("first", false),
+  informationScenario("saturday", true),
+  informationScenario("modality", true),
+  informationScenario("first", true),
 ];
 
 export function scenarioById(id: string): EvalScenario | undefined {

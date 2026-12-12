@@ -19,6 +19,7 @@ export interface LlmTurnArgs {
   abortSignal?: AbortSignal;
   onToolStart?: (toolName: string, input: unknown) => void;
   secretValues?: string[];
+  onAttempt?: (event: { phase: "stream" | "retry"; finishReason: string; steps: number }) => void;
   onDiagnostic?: (diagnostic:Record<string,unknown>)=>void;
 }
 
@@ -78,6 +79,7 @@ async function streamTurn(args: LlmTurnArgs): Promise<LlmTurnResult> {
   }
   const usage = await result.usage;
   const steps = await result.steps;
+  args.onAttempt?.({ phase: "stream", finishReason: await result.finishReason, steps: steps.length });
   if(!text.trim())args.onDiagnostic?.({stage:'empty_stream',finishReason:await result.finishReason,tools:steps.flatMap(step=>step.toolCalls.map(call=>call.toolName))});
   if (!text.trim()) console.warn('[runLlmTurn] empty stream', {finishReason:await result.finishReason,steps:steps.map(step=>({finishReason:step.finishReason,tools:step.toolCalls.map(call=>call.toolName)}))});
   return { text, ...fromUsage(usage), ...fromSteps(steps) };
@@ -85,6 +87,7 @@ async function streamTurn(args: LlmTurnArgs): Promise<LlmTurnResult> {
 
 async function generateTurn(args: LlmTurnArgs): Promise<LlmTurnResult> {
   const result = await generateText(callArgs(args));
+  args.onAttempt?.({ phase: "retry", finishReason: result.finishReason, steps: result.steps.length });
   if(!result.text?.trim())args.onDiagnostic?.({stage:'empty_retry',finishReason:result.finishReason});
   if (!result.text?.trim()) console.warn('[runLlmTurn] empty non-stream response', {finishReason:result.finishReason,steps:result.steps.map(step=>({finishReason:step.finishReason,tools:step.toolCalls.map(call=>call.toolName)}))});
   return {
@@ -104,6 +107,7 @@ async function runTurn(args: LlmTurnArgs, hasStartedTools: () => boolean, hasSta
   try {
     streamed = await streamTurn(args);
   } catch (e) {
+    args.onAttempt?.({ phase: "stream", finishReason: "error", steps: 0 });
     if (hasStartedWrites() || args.abortSignal?.aborted) throw e;
     if (!isLikelyRequestOrStreamFailure(e)) throw e;
     console.warn("[runLlmTurn] streamText failed; retrying without SSE:", formatLlmError(e, args.secretValues));
@@ -121,6 +125,7 @@ async function runTurn(args: LlmTurnArgs, hasStartedTools: () => boolean, hasSta
   try {
     generated = await generateTurn(retryArgs);
   } catch (error) {
+    args.onAttempt?.({ phase: "retry", finishReason: "error", steps: 0 });
     if (!readRecovery) throw error;
     args.onDiagnostic?.({stage:'read_recovery_failed',error:formatLlmError(error,args.secretValues).slice(0,1500)});
     console.warn('[runLlmTurn] read recovery failed:', formatLlmError(error, args.secretValues));

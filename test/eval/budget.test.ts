@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { budgetFetch } from "../../scripts/eval/budget-fetch";
+import { budgetFetch, observedCost } from "../../scripts/eval/budget-fetch";
 import {
   EvalBudget,
   capsFromEnv,
@@ -78,7 +78,8 @@ describe("EvalBudget", () => {
   });
 
   it("lee los topes del entorno y rechaza valores inválidos", () => {
-    expect(capsFromEnv({})).toEqual({ maxRunUsd: 0.25, maxWeekUsd: 1 });
+    expect(capsFromEnv({})).toEqual({ maxRunUsd: 1, maxWeekUsd: 2 });
+    expect(capsFromEnv({ EVAL_MAX_RUN_USD: "2" })).toEqual({ maxRunUsd: 1, maxWeekUsd: 2 });
     expect(capsFromEnv({ EVAL_MAX_RUN_USD: "0" })).toBeNull();
     expect(capsFromEnv({ EVAL_MAX_WEEK_USD: "no" })).toBeNull();
     expect(capsFromEnv({ EVAL_MAX_RUN_USD: "0.1", EVAL_MAX_WEEK_USD: "0.5" }))
@@ -123,4 +124,77 @@ it("persiste la reserva antes de enviar y bloquea el siguiente intento sin saldo
   await expect(guarded(url, request)).rejects.toThrow("Presupuesto");
   expect(events).toEqual(["ledger", "fetch"]);
   expect(budget.abortReason).toBe("run_cap");
+});
+
+it("OpenRouter limita precios antes de enviar y rechaza modelos no presupuestados", async () => {
+  const budget = new EvalBudget({ runId: "router" });
+  const events: string[] = [];
+  let body: any;
+  const guarded = budgetFetch(budget, () => events.push("ledger"), async (_url, init) => {
+    events.push("fetch");
+    body = JSON.parse(String(init?.body));
+    return new Response("{}");
+  });
+  const url = "https://openrouter.ai/api/v1/chat/completions";
+  await guarded(url, { body: JSON.stringify({ model: "openai/gpt-4.1-mini", max_tokens: 500 }) });
+  expect(events).toEqual(["ledger", "fetch"]);
+  expect(body.provider.max_price).toEqual({ prompt: 0.5, completion: 2, request: 0 });
+  expect(budget.spentUsd).toBeGreaterThan(0);
+  expect(budget.spentUsd).toBeLessThan(0.003);
+  await expect(guarded(url, { body: JSON.stringify({ model: "openrouter/auto", max_tokens: 500 }) }))
+    .rejects.toThrow("sin límite de salida verificable");
+  expect(events).toHaveLength(2);
+});
+
+it("estima el uso de OpenRouter con los límites de tarifa del modelo", () => {
+  expect(observedCost("openai/gpt-4.1-mini", { input: 1850, output: 193, cached: 0 }))
+    .toBeCloseTo(0.001311);
+});
+
+it("el modo gratuito rechaza solicitudes pagas y reserva cero", async () => {
+  const budget = new EvalBudget({ runId: "free" });
+  const send = async () => new Response("{}");
+  const guarded = budgetFetch(budget, () => {}, send, true);
+  const url = "https://openrouter.ai/api/v1/chat/completions";
+  await guarded(url, { body: JSON.stringify({ model: "liquid/lfm-3-1.7b:free", max_tokens: 500 }) });
+  await guarded(url, { body: JSON.stringify({ model: "nvidia/nemotron-3-ultra-550b-a55b:free", max_tokens: 500 }) });
+  expect(budget.spentUsd).toBe(0);
+  await expect(guarded(url, { body: JSON.stringify({ model: "openai/gpt-4.1-mini", max_tokens: 500 }) }))
+    .rejects.toThrow("bloqueó");
+  await expect(guarded("https://api.openai.com/v1/chat/completions",
+    { body: JSON.stringify({ model: "gpt-4.1-mini", max_tokens: 500 }) })).rejects.toThrow("bloqueó");
+});
+
+it("el modo Groq solo permite llamadas a Groq y reserva presupuesto", async () => {
+  const budget = new EvalBudget({ runId: "groq" });
+  const guarded = budgetFetch(budget, () => {}, async () => new Response("{}"), false, true);
+  await guarded("https://api.groq.com/openai/v1/chat/completions", {
+    body: JSON.stringify({ model: "openai/gpt-oss-120b", max_tokens: 500 }),
+  });
+  expect(budget.spentUsd).toBeGreaterThan(0);
+  await expect(guarded("https://openrouter.ai/api/v1/chat/completions", {
+    body: JSON.stringify({ model: "openai/gpt-4.1-mini", max_tokens: 500 }),
+  })).rejects.toThrow("otro proveedor");
+});
+
+it("eval Cloudflare limita proveedor, cuenta, modelo y reserva antes de enviar", async () => {
+  const account = "a".repeat(32);
+  const budget = new EvalBudget({ runId: "cloudflare" });
+  let persisted = false;
+  let sentBody: any;
+  const guarded = budgetFetch(budget, () => { persisted = true; }, async (_url, init) => {
+    expect(persisted).toBe(true);
+    sentBody = JSON.parse(String(init?.body));
+    return new Response("{}");
+  }, false, false, account);
+  const body = JSON.stringify({ model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", max_tokens: 400,
+    messages: [{ role: "user", content: [{ type: "text", text: "hola" }] }] });
+  await guarded(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`, { body });
+  expect(budget.spentUsd).toBeGreaterThan(0);
+  expect(sentBody.messages[0].content).toBe("hola");
+  await expect(guarded("https://api.openai.com/v1/chat/completions", {
+    body: JSON.stringify({ model: "gpt-4.1-mini", max_tokens: 400 }),
+  })).rejects.toThrow("otro modelo o proveedor");
+  await expect(guarded(`https://api.cloudflare.com/client/v4/accounts/${"b".repeat(32)}/ai/v1/chat/completions`, { body }))
+    .rejects.toThrow("Proveedor o formato");
 });

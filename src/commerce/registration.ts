@@ -212,6 +212,17 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
   if(!state.patientGivenName&&state.contactGivenName)state.patientGivenName=state.contactGivenName;
   if(state.patientName)state.contactName=state.patientName;
  }
+ // A surname can arrive by itself after the given name was saved in an earlier turn.
+ // Only use this proposal's pending field and the current answer for the same recipient.
+ if(!start && understanding?.intent==='answer' && understanding.answeredField==='identity' &&
+    saved?.quoteId===q.id && saved.recipient===state.recipient){
+  if(state.pending==='patientSurname' && !state.patientName && facts?.patientSurname?.messageId===understanding.messageId){
+   state.patientName=completeName(state.patientGivenName,facts.patientSurname.value);
+  }
+  if(state.pending==='contactSurname' && !state.contactName && facts?.contactSurname?.messageId===understanding.messageId){
+   state.contactName=completeName(state.contactGivenName,facts.contactSurname.value);
+  }
+ }
  if(state.pending==='patientName'&&state.patientGivenName)state.pending='patientSurname';
  if(state.pending==='contactName'&&state.contactGivenName)state.pending='contactSurname';
  const n=normalize(text.replace(/\[IMAGE_URL:[^\]]*\]/g,''));

@@ -33,6 +33,7 @@ function lastQuestion(text:string):string {
 export function pendingQuestionKind(assistantText:string):PendingKind {
   const q=lastQuestion(assistantText);
   if(!q)return 'none';
+  if(/\bo\b/.test(q) && /\b(?:continuar|avanz\w*|avancemos|contratar|reserv\w*|agend\w*|pagar|pago|adelanto)\b/.test(q))return 'choice';
   if(/\b(?:dudas?)\b/.test(q))return 'doubts';
   if(/atencion (?:seria para ti|es para ti o para otra persona)/.test(q))return 'recipient';
   if(/\b(?:recibido atencion|primera (?:consulta|vez)|atendio en senses|atendiste en senses)\b/.test(q))return 'visit';
@@ -53,6 +54,9 @@ const AFFIRMATIVE=/^(?:si|sip|sipi|sep|simon|sisas|claro|claro que si|por supues
 const NEGATIVE=/^(?:no|nop|nope|nel|para nada|no gracias|no por favor|todavia no|aun no)$/;
 
 export function isAffirmativeShort(text:string):boolean{return AFFIRMATIVE.test(collapseRepeats(compact(text)));}
+export function isChoiceAffirmation(text:string):boolean {
+  return isAffirmativeShort(text) || compact(text)==='si por favor';
+}
 export function isNegativeShort(text:string):boolean{return NEGATIVE.test(collapseRepeats(compact(text)));}
 
 /**

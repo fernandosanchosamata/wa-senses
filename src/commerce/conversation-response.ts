@@ -5,6 +5,40 @@ import type { ConversationState } from './conversation-state';
 import { publicCommercialText } from './public-offers';
 import { patientReference } from './replies';
 
+// Only trim optional closing questions. Never discard the substantive answer.
+export function informationalReply(text:string, previous:string[]):string {
+  const closing=text.match(/¿[^¿?\n]+\?[\s\p{Extended_Pictographic}\uFE0F]*$/u);
+  if(!closing?.index)return text;
+  const body=text.slice(0,closing.index).trimEnd();
+  if(!body)return text;
+  const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  const question=normalize(closing[0].split('?')[0]);
+  const sales=/\b(?:avanzamos|reservamos|agendamos|continuamos con la propuesta)\b/.test(question)
+    || /\b(?:quieres|deseas|gustaria|prefieres) (?:que )?(?:reserv\w*|agend\w*|contratar|pagar|avanz\w*|avancemos|continuar con la propuesta|hacer el adelanto)\b/.test(question);
+  const generic=/\b(?:algo mas|alguna (?:otra )?duda|otra (?:pregunta|consulta)|saber mas|mas informacion)\b/.test(question);
+  const repeated=generic && previous.some(reply=>normalize(reply).includes(question+'?'));
+  return sales || repeated ? body : text;
+}
+
+/** Handle missing evidence before generation. A catalog modality only answers a modality question. */
+export function missingInformationReply(text:string, hasCatalogModality:boolean):string|undefined {
+  const s=text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const missing:string[]=[];
+  if(/\b(?:horarios?|atienden|atencion|abren|abiertos?|disponibilidad|cupos?)\b/.test(s) &&
+    /\b(?:horarios?|lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|fin de semana|hora|hoy|manana|abren|disponibilidad|cupos?)\b/.test(s)){
+    missing.push('el horario de atención');
+  }
+  if(!hasCatalogModality && /\b(?:presencial(?:es)?|virtual(?:es)?|online|en linea|modalidad(?:es)?)\b/.test(s)){
+    missing.push('la modalidad de la consulta');
+  }
+  if(/\b(?:sesion|consulta|cita|terapia)\b/.test(s) &&
+    /\b(?:pregunt\w*|que (?:pasa|sucede|se hace|hacen)|como (?:es|sera|funciona)|en que consiste)\b/.test(s)){
+    missing.push('los detalles de la sesión');
+  }
+  if(!missing.length)return;
+  return 'No puedo confirmar '+missing.join(' ni ')+' con la información disponible. Si quieres, puedes pedir hablar con el equipo para aclararlo.';
+}
+
 /** Render a policy decision from authoritative domain rows, without executing commerce. */
 export async function conversationPlanReply(db:Db,id:string,state:ConversationState,plan:ConversationPlan):Promise<string|{refreshOfferId:string}|undefined>{
   if(plan.kind==='reply')return plan.reason==='ask_doubt'?askDoubtPrompt:plan.reason==='doubts_cleared'?doubtsClearedPrompt:plan.text;

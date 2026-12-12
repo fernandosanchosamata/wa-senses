@@ -28,14 +28,14 @@
     {
       "turn": 2,
       "user": "Me llamo Ana",
-      "understanding": { "intent": "care_request", "answeredField": "none" },
+      "understanding": { "intent": "answer", "answeredField": "identity", "action": { "kind": "none" }, "facts": { "contactGivenName": "Ana" } },
       "expect": {
         "kind": "recipient",
         "contains": ["atención sería para ti"],
         "excludes": ["S/ 90"],
         "noNewPayment": true
       },
-      "diagnosis": "recipient_missing; pregunta necesaria, sin acogida contextual."
+      "diagnosis": "El nombre identifica al contacto. Falta confirmar para quién es la atención."
     },
     {
       "turn": 3,
@@ -121,7 +121,7 @@
           ]
         }
       },
-      "llmReply": "En la sesión podrás conversar con un psicólogo sobre lo que te preocupa y recibir orientación sobre cómo continuar. No necesitas preparar nada especial ni responder un cuestionario.",
+      "llmReply": "En la sesión podrás conversar con un psicólogo sobre lo que te preocupa y recibir orientación sobre cómo continuar. No necesitas preparar nada especial ni responder un cuestionario.\n¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio?",
       "expect": {
         "kind": "info",
         "contains": ["conversar", "orientación"],
@@ -185,7 +185,7 @@
       "understanding": {
         "intent": "answer",
         "answeredField": "identity",
-        "facts": { "patientGivenName": "Ana", "patientSurname": "Torres" }
+        "facts": { "patientSurname": "Torres" }
       },
       "expect": {
         "kind": "registration",

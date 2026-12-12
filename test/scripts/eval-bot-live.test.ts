@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseJudgeVerdict,
   scoreResults,
-  buildJudgePrompt,
+  buildJudgePrompt, buildConversationJudgePrompt,
   summarize,
   JUDGE_MODEL,
   JUDGE_MODEL_STRONG,
@@ -130,6 +130,42 @@ describe("buildJudgePrompt", () => {
     const p = buildJudgePrompt({ ...fix, expectedToolCall: null }, "hola");
     expect(p).toContain("ninguna");
   });
+});
+
+it("conserva la respuesta completa y el orden de los turnos para el juez",()=>{
+  const reply="x".repeat(750)+" fin de explicación";
+  const prompt=buildConversationJudgePrompt({id:"test",title:"test",rubric:"test",userMessages:["consulta","menor precio"],replies:[reply,"alternativa"]});
+  expect(prompt).toContain(reply);
+  expect(prompt.indexOf(reply)).toBeLessThan(prompt.indexOf("menor precio"));
+  expect(prompt.indexOf("menor precio")).toBeLessThan(prompt.indexOf("alternativa"));
+});
+
+it("agrupa cada mensaje del cliente con la respuesta del mismo turno del informe",()=>{
+  const userMessages=Array(12).fill("Sí");
+  userMessages[9]="Está bien ese";
+  userMessages[10]="Torres";
+  const replies=Array(12).fill("Gracias");
+  replies[9]='Instrucciones\n¿Tu apellido?';
+  replies[10]='¿Podemos contactarte por WhatsApp?';
+  const prompt=buildConversationJudgePrompt({id:"replay",title:"test",rubric:"test",userMessages,replies});
+  const turns=prompt.split("\n").filter(line=>line.startsWith('{"turno":')).map(line=>JSON.parse(line));
+  expect(turns).toHaveLength(12);
+  expect(turns.slice(9)).toEqual([
+    {turno:10,cliente:"Está bien ese",bot:replies[9]},
+    {turno:11,cliente:"Torres",bot:replies[10]},
+    {turno:12,cliente:"Sí",bot:replies[11]},
+  ]);
+});
+
+it("el juez recibe el resultado y las fuentes del turno correspondiente",()=>{
+  const evidence=[
+    {status:"not_found" as const,documents:[],catalog:[]},
+    {status:"found" as const,documents:[{id:"horario",text:"Sábado de 9 a 12"}],catalog:[]},
+  ];
+  const prompt=buildConversationJudgePrompt({id:"test",title:"test",rubric:"test",replies:["A","B"],evidence});
+  const lines=prompt.split("\n").filter(line=>line.startsWith('{"turno":')).map(line=>JSON.parse(line));
+  expect(lines.map(t=>t.fuentes)).toEqual(evidence);
+  expect(prompt).toContain("Rechaza detalles sin respaldo");
 });
 
 describe("summarize", () => {

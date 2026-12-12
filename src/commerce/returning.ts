@@ -22,6 +22,11 @@ export function humanRequest(text:string):'call'|'team'|undefined {
 
 export async function continuityTurn(env:Env,id:string,state:ConversationState,text:string,receivedAt:number,canHandoff:boolean) {
   const db=new Db(env.DB), s=normalize(text);
+  if(state.owner.kind==='team' && state.owner.ticketId &&
+    /^(?:es por |tengo )?(?:un )?problema con (?:un|el|mi) pago[.! ]*$/.test(s) &&
+    await db.first("SELECT id FROM tickets WHERE id=? AND conversation_id=? AND status!='resolved'",[state.owner.ticketId,id])){
+    return {status:'ticket_open',reply:'Gracias por aclararlo. Tu solicitud de atención humana ya está registrada. El equipo podrá revisar el problema con el pago.'};
+  }
   const pending=state.pending?.patientId===state.patient.id?state.pending:undefined;
   const previous=pending?await db.first<{created_at:number}>('SELECT created_at FROM messages WHERE id=? AND conversation_id=?',[pending.messageId,id]):null;
   const kind=previous&&previous.created_at<receivedAt?pending?.kind:undefined;

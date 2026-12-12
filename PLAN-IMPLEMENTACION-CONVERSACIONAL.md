@@ -207,7 +207,7 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 - [X] Ejecutar escenarios multitur­no sobre la orquestación real con D1 aislado y captura fiable de salida; reemplazar la recuperación incorrecta de respuestas salientes mediante `getUpdates`.
 - [X] Aislar identidad, estado y catálogo por escenario para evitar contaminación entre pruebas.
 - [X] Evaluar estados, herramientas, consentimiento, importes y repeticiones con comprobaciones deterministas.
-- [X] Añadir evaluaciones con LLM real en un entorno de pruebas; usar juez/revisión humana para claridad y empatía, no como única validación de pagos. *(Implementado; la primera corrida live queda pendiente de claves y autorización de gasto.)*
+- [X] Añadir evaluaciones con LLM real en un entorno de pruebas; usar juez/revisión humana para claridad y empatía, no como única validación de pagos. *(Resultados y pendientes en [Correcciones de la etapa 3](#correcciones-de-la-etapa-3).)*
 - [ ] Integrar los escenarios críticos en CI y versionar política, prompt, modelo y datos del catálogo usados en evaluaciones.
 - [X] Añadir `turnId` y trazas de intención, hechos aceptados, acción permitida/bloqueada, cambios de estado, fuentes y resultado de entrega.
 
@@ -217,9 +217,104 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 - [X] Medir preguntas repetidas, dudas no respondidas, alternativas económicas indebidas, errores de aceptación y recuperación; no usar “menos handoffs” como sinónimo de mejor calidad.
 - [X] Minimizar información sensible en trazas y comprobar que no aparecen credenciales.
 
-**Avance (etapa 3, 12 dic 2026):** runner en proceso en `scripts/eval/` con dos modos. `eval:critical` corre la orquestación real con D1 aislado, intérprete/modelo simulados y salida capturada: **9/9 escenarios, 7/7 críticos**, sin red ni gasto. `eval:live` usa modelo real, juez Haiku opcional y tope duro de USD 0.25 por corrida / USD 1 por semana con aborto y resultados parciales; no arranca sin clave ni topes válidos. La captura por `getUpdates` se eliminó; el modo desplegado queda pendiente de la bandeja de salida de la Fase 7. Cada corrida deja un JSON `version: 1` con manifiesto (commit, hashes de prompt/política/catálogo/batería, modelos) y comparación por escenario. `pnpm typecheck` exit 0; 109/109 pruebas relacionadas. La corrida live no se ejecutó: no hay claves de modelo ni autorización de gasto en este entorno.
+**Avance (etapa 3, 12 dic 2026):** runner en proceso en `scripts/eval/` con dos modos. `eval:critical` corre la orquestación real con D1 aislado, intérprete/modelo simulados y salida capturada: **9/9 escenarios, 7/7 críticos**, sin red ni gasto. Por decisión del usuario el presupuesto de OpenRouter es USD 1 por corrida y USD 2 por semana, separado de otros proveedores. La captura por `getUpdates` se eliminó; el modo desplegado queda pendiente de la bandeja de salida de la Fase 7. Cada corrida deja un JSON `version: 1` con manifiesto y comparación por escenario. Las corridas live con OpenRouter realizadas hasta ahora fueron parciales por presupuesto; requieren revisión de sus resultados.
 
 **Avance (etapa 2, 11 dic 2026):** `src/observability/metrics.ts` calcula M1–M8 sobre `turn_traces` y las tablas comerciales, con lectura best-effort (si el esquema aún no está aplicado devuelve vacío en lugar de romper el panel). El Resumen muestra una tarjeta “Calidad y costo — últimos 30 días” con repeticiones, dudas sin fuente, alternativas indebidas, aceptaciones bloqueadas, duplicados, p95 y costo del mes; los eval no van al panel. Duplicados de tickets abiertos y de pagos por propuesta quedan como centinelas estructurales (índices únicos), y los duplicados reales se miden por cotizaciones repetidas de la misma versión y comprobantes repetidos por pago. Pruebas nuevas: 8 (métricas puras + D1 real).
+
+### Correcciones de la etapa 3
+
+**Estado al 12 de diciembre de 2026 · En curso.** Completar este bloque antes de integrar la batería en CI (etapa 4). El [plan técnico de la fase 6](./docs/fase-6-plan.md) mantiene la arquitectura, los presupuestos y las decisiones de operación. Esta lista concentra el seguimiento de las correcciones.
+
+**Punto de partida.** En Cloudflare, las corridas iniciadas a las 13:19 y 13:24 UTC aprobaron 5/9 y 6/9 escenarios. Ambas fallaron en horarios, negación de objeción y el incidente de 12 turnos. En la segunda pasaron las 22 comprobaciones automáticas y 5/7 escenarios críticos. En el incidente se creó un pago en el turno 10 de la primera corrida y ninguno en la segunda. Las comprobaciones permitían ambos resultados.
+
+**Hipótesis por verificar.** En la segunda corrida, 10 respuestas midieron 150 caracteres y 3 midieron 123. Coinciden con las longitudes de los mensajes de recuperación de lectura y escritura de `src/llm/runTurn.ts`. Los informes históricos carecen de las respuestas completas. Para atribuir un fallo al proveedor, las herramientas o la interpretación se necesita evidencia del turno.
+
+#### A. Preparar el diagnóstico local sin llamadas a proveedores
+
+- [X] Guardar en el JSON el diálogo completo de cada turno finalizado, la intención y acción interpretadas cuando haya traza, la ruta, los pendientes y los cambios comerciales. Se mantienen las comprobaciones y el veredicto del juez. Verificación inicial de `scripts/eval/report.ts` y `runner.ts` con 14 pruebas unitarias y TypeScript. Captura validada de extremo a extremo en modo simulado.
+- [X] **A1. Diagnósticos por turno.** Incorporar identificador, modelo, herramientas, motivo de finalización, reintentos, errores depurados y respuesta de emergencia efectivamente enviada. Distinguir ausencia de traza de ausencia de error. Probar que un turno vacío no hereda datos anteriores. Usar solo conversaciones sintéticas o anonimizadas y excluir secretos, argumentos sensibles y datos de producción.
+- [X] **A2. Conocimiento controlado.** En `test/helpers/sensesScenario.ts`, proporcionar a `knowledgeForTurn` fuentes versionadas para sábados, modalidad y primera sesión. Para sábados se usa un horario sintético de prueba porque falta una fuente institucional verificada. Probar cada pregunta con y sin fuente. Verificar que la respuesta resuelve la duda o reconoce la falta de información sin inventar horarios ni disponibilidad. Registrar qué fuente se entregó.
+- [X] **A3. Comprobaciones comerciales y conversacionales.** En `scripts/eval/senses-scenarios.ts`, exigir en el incidente cero pagos hasta el turno 9 inclusive, uno nuevo en el 10 ante la aceptación prevista y uno total al cierre. Mantener los controles de tarifa y duplicados. Cubrir el sí informativo, la indecisión y las negaciones. Detectar fallos técnicos aunque el juez apruebe y señalar repeticiones injustificadas mediante el texto completo.
+- [X] **A4. Recuperación simulada.** Probar respuesta vacía, error de transmisión, consulta recuperable, agotamiento de pasos y escritura de resultado incierto. Comprobar que los reintentos de lectura no generan escrituras y que nunca se repiten pagos, tickets ni avisos. Distinguir una recuperación exitosa de un fallo entregado al cliente.
+
+**Salida de A.** Ejecutar TypeScript, pruebas unitarias y `pnpm eval:critical` sin red. Verificar el JSON del incidente turno a turno y demostrar con casos negativos que se detectan el pago omitido, el duplicado y la respuesta técnica. Registrar resultados antes de usar modelos reales.
+
+**Verificación local del 12 de diciembre de 2026.** TypeScript sin errores, 39/39 pruebas unitarias y 13/13 escenarios (7/7 críticos, 72/72 comprobaciones). Informe local `eval-results/critical-2026-12-12T15-55-50-674Z-e8cfe098-9f30-4b99-b2c0-0ff0ec90faf1.json`. Los 29 turnos tienen identificadores distintos, diálogo y ruta. En el incidente, el turno 10 creó el único pago y los turnos 11 y 12 continuaron el registro. Las pruebas negativas detectaron pagos fuera de turno, omitidos y duplicados, y respuestas técnicas. El contexto llegó al modelo simulado en nueve turnos, tres con resultados vacíos. El horario de sábados es ficticio. Queda pendiente validar las respuestas generadas y el diagnóstico con modelos reales en B.
+
+#### B. Diagnosticar con OpenRouter y Kilo y corregir según la evidencia
+
+- [x] **B1. Obtener una referencia reproducible.** Probar primero `pnpm eval:gemini pregunta-especifica` con un proyecto gratuito confirmado. Revisar intérprete, generador, juez y consumo antes de ampliar el lote. La ruta anterior de Kilo queda disponible con `pnpm eval:kilo`. En modo automático, `pnpm eval:free` usa OpenRouter si tiene clave y pasa a Kilo si falla o falta la clave. Registrar qué solicitudes usaron Kilo en `freeFallbacks`. Las corridas de Cloudflare son antecedentes y quedan fuera de la comparación directa. Revisar primero los tres fallos recurrentes y los aprobados con posibles respuestas de emergencia. Conservar el identificador de ejecución, el manifiesto, el consumo y la evidencia por turno. Si cambió la batería, establecer una nueva referencia para comparar las correcciones.
+- [x] **B2. Localizar la causa.** Contrastar pregunta, fuente, interpretación, acción permitida, herramienta, resultado persistido y respuesta final. En el turno 10 comprobar qué propuesta estaba vigente y dónde se interrumpió la aceptación. Clasificar cada fallo como problema del evaluador, del agente, del proveedor o del juez. Dejar explícitos los casos sin evidencia suficiente.
+**Diagnóstico del 12 de diciembre de 2026.** La ejecución `live-2026-12-12T18-23-49-312Z-70997a42-4aad-4f80-b2e6-6350f7d0d0c9` aprobó 5 de 13 escenarios y 3 de 7 críticos. En seis escenarios fallidos la integración compatible con OpenAI rechazó llamadas sin índice y, tras reintentar, Google rechazó la continuación sin firma. El juez omitió la explicación anterior en la consulta para un hijo y la petición «menor precio» en el turno 9 del replay. En el turno 10 faltó la acción de aceptación y no se registró el pago esperado.
+
+**Avance local de B3.** Se migraron intérprete, generador y juez al proveedor nativo de Google. Se verificó con respuestas simuladas el retorno de firmas con y sin streaming. La batería local aprobó 13 de 13 y 7 de 7 críticos. La validación parcial con Gemini se detalla a continuación.
+
+- [X] **B3. Corregir y demostrar.** Para cada causa confirmada, reproducir el fallo con una prueba, aplicar el cambio acotado y verificar la prueba. Priorizar respuestas incompletas y consentimiento. Revisar después preguntas directas, negaciones y continuidad. Cambiar el prompt solo si el diagnóstico lo justifica. Documentar por separado cualquier propuesta que cambie las reglas comerciales.
+
+##### B3. Registro del apellido en `incidente-1-replay` · 12 de diciembre de 2026
+
+**Evidencia.** En `eval-results/live-2026-12-12T19-46-42-311Z-2e5408a6-3b4a-4dbe-b526-37231ab2c3c8.json` pasaron 4 de 5 escenarios y 3 de 4 críticos. Pasaron `pregunta-especifica`, `solicitud-humana`, `si-a-informacion` e `incidente-2-hijo-precio`. El juez detectó el bucle del replay aunque todas las comprobaciones anteriores pasaron. Para ubicar el fallo usar la numeración del JSON. El cliente respondió «Torres» en el turno 11. El juez lo situó por error en el 10.
+
+**Causa.** En el turno 2 se obtuvo `contactGivenName` y en el 3 se confirmó que la atención era para la misma persona. Al llegar únicamente `patientSurname`, la ruta con interpretación buscaba ambos componentes en los hechos del intérprete. La ruta que reutilizaba el nombre guardado solo se ejecutaba en ausencia de interpretación. La simulación ocultaba el problema al entregar ambos componentes en el turno 11.
+
+- [x] **Registro.** En `src/commerce/registration.ts`, `registrationTurn` usa `completeName` para combinar el apellido del mensaje actual con el nombre guardado cuando está pendiente ese apellido en la misma propuesta y para el mismo destinatario. Mantiene separados paciente y contacto cuando la atención es para otra persona. Las pruebas en `test/commerce/registration.test.ts` verifican los datos guardados, incluido el nombre del registro comercial.
+- [x] **Simulación.** En `scripts/eval/senses-scenarios.ts` y `test/fixtures/senses-incident-replay.json`, el turno 2 aporta el nombre del contacto con acción `none` y el 11 solo el apellido del paciente. Conservar esta separación al actualizar los datos de prueba.
+- [x] **Detección independiente del juez.** El escenario revisa texto y estado de los turnos 11 y 12. Las tres comprobaciones nuevas fallan al aplicarlas al JSON histórico, incluso si el juez está desactivado. Los casos negativos de `test/eval/local-diagnostics.test.ts` cubren ambas formulaciones del bucle.
+
+**Verificación local posterior al cambio.** Pasaron las 51 pruebas de los cuatro archivos indicados y la comprobación de TypeScript. La ejecución simulada `critical-2026-12-12T20-02-04-178Z` aprobó 13 de 13 escenarios y 7 de 7 críticos. En los turnos 11 y 12 se observó la transición de `contact` a `null`, con un único pago pendiente. Falta verificar este cambio con Gemini real.
+
+**Cómo verificar desde la raíz del worktree**
+
+```powershell
+pnpm.cmd exec vitest run test/commerce/registration.test.ts test/eval/senses-replay.test.ts test/eval/local-diagnostics.test.ts test/eval/senses-battery.test.ts
+pnpm.cmd eval:critical
+```
+
+- [X] **Validación real del replay.** El escenario pasó dentro de la batería completa de Gemini del 12 de diciembre a las 20:16 UTC. Se revisó el JSON individual indicado abajo.
+- [X] **Criterios de cierre.** Turno 10 con un único pago pendiente y solicitud de apellido. Turno 11 con confirmación del canal WhatsApp pendiente (`contact`). Turno 12 con datos completos, sin pregunta pendiente ni confirmación de pago o cita. Ninguna nueva solicitud de apellido tras «Torres».
+
+##### B3. Respuestas ambiguas, cierres comerciales y numeración del juez
+
+**Origen.** En la misma ejecución parcial de Gemini, los turnos 5 a 7 de `incidente-1-replay` cerraron con «¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio?». En el turno 8 el intérprete propuso `request_payment` al leer «Sí». La protección de pago evitó crear el registro. El cliente pidió menor precio en el turno 9 y aceptó la propuesta en el 10.
+
+- [x] **Media · «Sí» ante dos alternativas.** `src/commerce/acceptance.ts`, `understanding.ts`, `conversation-state.ts` y `conversation-policy.ts` distinguen la elección de una confirmación. Si una respuesta afirmativa breve no indica cuál opción quiere, se pide aclaración antes de avanzar. La interpretación descarta la acción de pago y los hechos atribuidos a esa respuesta ambigua. Cuando hay propuesta vigente, una explicación informativa sin pregunta conserva el contexto `information` para que un «sí» no acepte por accidente la propuesta anterior. Conservar las pruebas de aceptación explícita y la pregunta simple de continuación.
+- [x] **Media · Cierres repetidos.** `src/agent.ts` y `src/commerce/conversation-response.ts` acotan el filtro a respuestas informativas del modelo. Se elimina una invitación comercial final reconocida o una pregunta genérica ya hecha en las dos respuestas recientes. Se conserva el cuerpo de la respuesta y se evita dejarla vacía. Las instrucciones oficiales de pago y los mensajes de registro siguen sus propias rutas. En `src/commerce/replies.ts` el catálogo de una opción pregunta solo por dudas. La prueba del turno 7 incluye el cierre histórico para verificar que se elimina sin perder la explicación.
+- [x] **Baja · Juez.** `scripts/eval-bot-live.ts` entrega una línea JSON por turno con `turno`, `cliente` y `bot`. El número comienza en 1 e identifica a ambos interlocutores. `test/scripts/eval-bot-live.test.ts` comprueba que «Torres» está en el turno 11 aunque la respuesta anterior contenga saltos de línea. Revisar las referencias del juez contra el informe si hay discrepancias.
+
+**Pruebas de regresión**
+
+```powershell
+pnpm.cmd exec vitest run test/commerce/replies.test.ts test/commerce/acceptance.test.ts test/commerce/conversation-state.test.ts test/commerce/understanding.test.ts test/scripts/eval-bot-live.test.ts test/eval/senses-replay.test.ts test/eval/gemini.test.ts
+pnpm.cmd exec tsc --noEmit
+pnpm.cmd eval:critical
+```
+
+**Resultado local.** Pasaron las 106 pruebas de los siete archivos anteriores y TypeScript. La ejecución simulada `critical-2026-12-12T20-12-35-502Z` aprobó los 13 escenarios y los 7 críticos. En el replay hubo cero pagos hasta el turno 9 y uno del 10 al 12. Al aplicar el filtro al informe histórico solo se retiró la invitación final a reservar de los turnos 5, 6 y 7. Esta comprobación local no predice el texto ni el veredicto de una nueva ejecución real.
+
+- [X] **Revisión real conjunta con el apellido.** Pasaron las 13 comprobaciones del replay y el juez. En los turnos 5 a 7 desapareció la invitación repetida a reservar. En el 8 el «Sí» se interpretó como `doubts_cleared` sin pago. La alternativa se presentó tras «menor precio» en el 9 y el único pago pendiente se creó en el 10. El juez identificó bien el turno 9. En `si-a-informacion` se aclaró la elección sin pago y en `aceptacion-explicita` se generó un único pago pendiente.
+
+##### B3. Resultado de Gemini y próximos pasos · 12 de diciembre de 2026
+
+**Informe revisado.** `eval-results/live-2026-12-12T20-16-58-293Z-94349263-b463-415d-b402-130cb7a9e776.json`. Pasaron 9/13 escenarios, 6/7 críticos, 72/75 comprobaciones deterministas y 12/13 veredictos del juez. Se guardaron los 29 pares de mensajes. No se registraron respuestas técnicas de emergencia. El lote quedó bloqueado. Cambiaron la batería y el prompt respecto a la referencia inicial.
+
+- [X] **Atención externa.** En `src/commerce/understanding.ts` y `src/commerce/advice.ts` una experiencia externa por sí sola no determina si el paciente es nuevo o continuador. Para el precio de la consulta regular con visita desconocida, `src/agent.ts` consulta el catálogo en modo de lectura y explica condicionalmente la primera atención.
+- [X] **Rúbrica de atención externa.** En `scripts/eval/senses-scenarios.ts` el juez exige responder el precio y explicar la primera atención de forma condicional cuando faltan antecedentes en SENSES. Las pruebas de interpretación distinguen visita desconocida, primera consulta confirmada y atención previa confirmada.
+- [X] **Respaldo institucional.** El agente distingue una búsqueda sin resultados de una fuente recuperada. Para modalidad se comprueba también si el contexto de catálogo contiene una modalidad vigente. Ese dato no respalda horarios ni el contenido de una sesión.
+- [X] **Respuesta sin evidencia.** En `src/commerce/conversation-response.ts`, `missingInformationReply` identifica las consultas de horario, modalidad y contenido de sesión. Cuando falta respaldo, la ruta `missing_information` indica qué no se puede confirmar antes de generar texto libre. En esos turnos es correcto observar `knowledgeCalled=true`, `knowledgeInjected=false` y cero intentos de generación.
+- [X] **Fuentes para el juez.** `scripts/eval/runner.ts` guarda en `turns[].evidence` el estado de consulta, los documentos controlados y los campos de catálogo asociados con las ofertas observadas. `scripts/eval/judge.ts` y `scripts/eval-bot-live.ts` los entregan al juez junto al par de mensajes. `not_used` indica que no hay búsqueda acreditada. El catálogo se informa por separado.
+- [X] **Comprobaciones contra afirmaciones sin respaldo.** En `scripts/eval/senses-scenarios.ts`, `noUnsupportedDetails` distingue preguntas indirectas como «No puedo confirmar si es presencial» de afirmaciones posteriores como «pero también puedes elegir la opción virtual». La advertencia no exime al resto de la respuesta. En `test/eval/local-diagnostics.test.ts` se añadieron nueve casos para horarios, modalidad y primera sesión. Antes del ajuste fallaron siete, incluidos tres rechazos incorrectos de respuestas prudentes. Los patrones cubren formulaciones conocidas. Revisar las variantes nuevas con el juez y el informe.
+
+**Verificación local.** Pasaron 110 pruebas en ocho archivos, TypeScript y la batería simulada `critical-2026-12-12T21-52-46-698Z` con 13/13 escenarios y 7/7 críticos. El caso externo obtuvo el precio del catálogo y los tres casos sin fuente mostraron `not_found` y `missing_information`.
+**Revisión de la sexta corrección.** Pasaron 43 pruebas específicas, incluidas las nueve nuevas, y TypeScript. La batería simulada `critical-2026-12-12T21-57-54-360Z` aprobó 13/13 escenarios y 7/7 críticos.
+
+- [X] **Validación parcial con Gemini.** En `eval-results/live-2026-12-12T22-02-39-819Z-75d27368-465e-448c-ae7c-1bd6d043e4e5.json` aprobaron los cuatro escenarios corregidos, incluido el único crítico del lote. Pasaron 30/30 comprobaciones y 4/4 veredictos. En `atencion-externa` se informó el precio del catálogo de forma condicional respecto de la primera visita. Los tres casos sin fuente registraron `not_found` y usaron `missing_information`. Se guardaron cinco turnos sin pagos ni nuevas cotizaciones. Hubo cinco solicitudes al intérprete y cuatro al juez.
+- [X] **Batería completa con Gemini.** El informe `eval-results/live-2026-12-12T22-08-46-840Z-f72a0df3-f6e7-4ad0-b923-4ba5e1ac4ff4.json` superó el umbral del 85 % en una sola ejecución. Pasaron 13/13 escenarios, 7/7 críticos, 81/81 comprobaciones y 13/13 veredictos. Los 29 turnos conservaron mensaje del cliente, respuesta del bot y traza. Se registraron 36 solicitudes al modelo del agente y 13 al juez, sin reintentos ni respuestas de emergencia.
+- **Revisión del resultado.** En el replay se creó un único pago pendiente en el turno 10. El registro pasó al contacto en el 11 y terminó en el 12. Los tres casos sin fuente usaron `missing_information`. Como mejora de tono, revisar si tras «No me parece caro» conviene preguntar directamente por el adelanto. No se creó un pago en ese caso. B3 queda completado para Gemini. La fase 6 sigue abierta y la validación de OpenRouter y Kilo corresponde al apartado C.
+
+#### C. Validar antes de la etapa 4
+
+- [ ] Repetir la batería local y realizar las tres repeticiones de `pnpm eval:free` (OpenRouter con respaldo de Kilo) con la misma configuración y datos. Comparar por escenario y por turno, informar variaciones, identificar cambios de proveedor y separar corridas parciales. Los resultados corresponden a los modelos evaluados y no validan otros modelos de producción. Exigir al menos 85 % global y todos los críticos aprobados en cada corrida completa, sin pagos indebidos ni duplicados.
+- [ ] Entregar para revisión humana el diálogo del incidente, los demás casos corregidos, veredictos, diferencias frente a la referencia y pendientes. Confirmar que se explica cada respuesta y registrar la decisión de avance. Mantener abierta la validación de la fase hasta completar también la etapa 4.
 
 ### Validación de la fase
 

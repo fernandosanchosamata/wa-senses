@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  turnReport,
   compareReports,
   renderReport,
   reportGate,
@@ -144,5 +145,41 @@ describe("renderReport", () => {
     const current = report("02", [scenario("a", true)]);
     current.budget.spentUsd = 0.2;
     expect(renderReport(current)).toContain("80 %");
+  });
+});
+
+describe("turnReport", () => {
+  const turn = {
+    index: 0, userText: "Hola", reply: "A".repeat(450) + "\nFin",
+    payments: 0, pendingKind: null, pendingOfferId: null,
+    intent: "previous", accepted: [], replyRoute: null,
+    quotes: [{ id: "seed", offerId: "senior", offerVersion: 1, status: "presented" }],
+    tickets: [],
+  };
+
+  it("preserva el texto completo y distingue la solicitud del pago creado", () => {
+    const trace = JSON.stringify({
+      interpret: { intent: "answer", action: "request_payment" },
+      reply: { route: "policy" },
+    });
+    const saved = JSON.parse(JSON.stringify(turnReport(turn, undefined, "seed", trace)));
+    expect(saved).toMatchObject({
+      userText: turn.userText, reply: turn.reply, replyChars: turn.reply.length,
+      intent: "answer", interpretedAction: "request_payment", replyRoute: "policy",
+      quotes: 1, created: { payments: 0, quoteIds: [], ticketIds: [] },
+    });
+  });
+
+  it("cuenta solo registros nuevos y conserva respuestas vacias sin reutilizar intenciones", () => {
+    const next = {
+      ...turn, index: 1, reply: "", payments: 1,
+      quotes: [...turn.quotes, { ...turn.quotes[0], id: "new" }],
+      tickets: [{ id: "t", status: "open", category: "other" }],
+    };
+    expect(turnReport(next, turn, undefined, "{")).toMatchObject({
+      index: 2, reply: "", intent: null, replyRoute: null,
+      created: { payments: 1, quoteIds: ["new"], ticketIds: ["t"] },
+    });
+    expect(turnReport(next, next).created).toEqual({ payments: 0, quoteIds: [], ticketIds: [] });
   });
 });

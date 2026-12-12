@@ -1,7 +1,7 @@
-import { acceptanceIntent, isAffirmativeShort } from './acceptance';
+import { acceptanceIntent, isAffirmativeShort, isChoiceAffirmation } from './acceptance';
 import type { ConversationState } from './conversation-state';
 import type { ConversationUnderstanding } from './understanding';
-import { isConcreteQuestion } from './advice';
+import { isConcreteQuestion, recipientQuestion } from './advice';
 
 const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 export function packagePermission(state:ConversationState,text:string,targetId:string):boolean {
@@ -41,11 +41,19 @@ export type ConversationPlan =
   | {kind:'resume';reason:'resume_proposal'|'resume_pending'}
   | {kind:'continue';reason:'normal_flow'};
 
+export const choiceClarification='¿Qué opción prefieres?';
+
 /** Central early-turn policy, independent of channel, DB and response wording. */
 export function planConversationTurn(state:ConversationState,text:string,u?:ConversationUnderstanding):ConversationPlan {
   const s=normalize(text);
   if (/^(?:entiendo|entendido|gracias|muchas gracias)[.!\s]*$/.test(s)) {
     return {kind:'reply',reason:'acknowledgement',text:'Con gusto 😊. Si tienes otra duda, aquí estoy.'};
+  }
+  if(state.owner.kind==='bot' && isChoiceAffirmation(text)){
+    if(state.pending?.kind==='choice')return {kind:'reply',reason:'clarification',text:choiceClarification};
+    if(state.pending?.kind==='information' && u?.action?.kind==='request_payment'){
+      return {kind:'reply',reason:'clarification',text:'¿Qué te gustaría hacer ahora?'};
+    }
   }
   // Real questions take precedence over an incorrectly proposed ask_doubt or registration.
   if(isConcreteQuestion(text)&&u?.action?.kind==='ask_doubt')return {kind:'inform',reason:'concrete_question'};
@@ -54,8 +62,23 @@ export function planConversationTurn(state:ConversationState,text:string,u?:Conv
     return {kind:'reply',reason:'ask_doubt'};
   }
   if(u?.action?.kind==='doubts_cleared')return {kind:'reply',reason:'doubts_cleared'};
-  if(u?.intent==='ambiguous'&&u.clarification)return {kind:'reply',reason:'clarification',text:u.clarification};
+  if(u?.intent==='ambiguous'&&!isConcreteQuestion(text)){
+    return {kind:'reply',reason:'clarification',text:u.clarification || '¿Podrías contarme un poco más sobre lo que necesitas?'};
+  }
   if(u?.intent==='information'&&!['show_catalog','request_payment'].includes(u.action?.kind??'none')||isConcreteQuestion(text)&&acceptanceIntent(text)==='none'&&!u?.action?.kind?.match(/select_offer|show_catalog|confirm_package/))return {kind:'inform',reason:'information_first'};
+  if(state.owner.kind==='bot' && u && u.messageId===state.lastUserMessageId && u.action?.kind==='none'){
+    if(u.intent==='answer' && u.answeredField==='identity' && u.facts.contactGivenName?.messageId===u.messageId &&
+      !state.patient.subject && !state.proposal && !state.registration && (!state.pending || state.pending.kind==='identity')){
+      return {kind:'reply', reason:'clarification', text:recipientQuestion};
+    }
+    // If the interpreter missed a reference, ask for consent without authorizing a write.
+    const quote=state.proposal;
+    if(quote && quote.patientId===state.patient.id && !state.blockedQuoteIds.includes(quote.id) &&
+      (!state.pending || (state.pending.kind==='acceptance' && state.pending.quoteId===quote.id && state.pending.patientId===state.patient.id)) &&
+      /^(?:esta bien|me quedo con) (?:ese|esa)[.! ]*$/.test(s)){
+      return {kind:'reply',reason:'clarification',text:'¿Deseas continuar con el pago de la última propuesta que te presenté?'};
+    }
+  }
   const greeting=/^(?:hola|buenas|buenos dias|buenas tardes|buenas noches)[!.\s]*$/.test(s);
   const appointment=/\b(?:quiero|quisiera|deseo|necesito|podemos)\s+(?:(?:sacar|agendar|reservar|programar|coordinar|pedir)\s+)?(?:una |mi |la )?cita\b/.test(s);
   // A new, explicitly named service must go through service selection, not be

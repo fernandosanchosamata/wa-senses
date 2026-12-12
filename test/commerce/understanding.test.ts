@@ -70,6 +70,59 @@ function interpretation(overrides: Record<string, unknown>) {
 }
 
 describe('Interpretación — validación semántica de la evidencia', () => {
+  it.each([
+    '¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio?',
+    '¿Tienes alguna duda o deseas continuar con la contratación?',
+    '¿Quieres revisar la anterior o prefieres continuar con la última propuesta?',
+  ])('un sí no elige entre alternativas aunque el modelo pida pagar (%s)',async question=>{
+    const messages=new MessagesRepo(db);
+    await messages.append(conv,'assistant',question,{createdAt:Date.now()-1000});
+    await messages.append(conv,'user','Sí');
+    generateObjectMock.mockResolvedValue(interpretation({
+      intent:'payment_request',answeredField:'payment',
+      action:{kind:'request_payment',targetId:'q',query:null,evidence:'Sí',confidence:'high'},
+    }));
+    const result=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(result.understanding).toMatchObject({intent:'ambiguous',answeredField:'none',clarification:'¿Qué opción prefieres?',action:{kind:'none',targetId:null}});
+  });
+
+  it.each(['El usuario respondió que sí.', '¿'+'a'.repeat(250)+'?', '¿Qué quiere el usuario?'])('descarta aclaraciones internas o largas sin perder la interpretación (%#)',async clarification=>{
+    await new MessagesRepo(db).append(conv,'user','Sí');
+    generateObjectMock.mockResolvedValue(interpretation({intent:'ambiguous',clarification}));
+    const result=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(result.understanding).toMatchObject({intent:'ambiguous',clarification:null});
+  });
+  it.each([[undefined, 15_000], [300_000, 300_000]] as const)(
+    'usa el plazo del intérprete %s sin cambiar el predeterminado',
+    async (override, expected) => {
+      await new MessagesRepo(db).append(conv, 'user', '¿Atienden los sábados?');
+      generateObjectMock.mockResolvedValue(interpretation({}));
+      const timer = vi.spyOn(AbortSignal, 'timeout');
+      try {
+        await understandConversation(env, db, conv, await advice(db, conv), {}, override);
+        expect(timer).toHaveBeenCalledWith(expected);
+        expect(generateObjectMock).toHaveBeenCalledOnce();
+      } finally {
+        timer.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    ['Me atendí en otro centro','new',undefined],
+    ['Me atendí en otro centro','returning',undefined],
+    ['Es mi primera consulta en SENSES','new','new'],
+    ['Ya me atendí en SENSES','returning','returning'],
+  ])('interpreta la visita en función del centro (%s, %s)',async (text,value,expected)=>{
+    const id=await new MessagesRepo(db).append(conv,'user',text);
+    generateObjectMock.mockResolvedValue(interpretation({facts:[
+      {field:'visit',value,messageId:id,evidence:text,confidence:'high'},
+    ]}));
+    const result=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(result.understanding).toBeDefined();
+    expect(result.state.visit).toBe(expected);
+  });
+
   it('descarta una objeción de precio que el mensaje no respalda', async () => {
     messageId = await new MessagesRepo(db).append(conv, 'user', 'Si');
     generateObjectMock.mockResolvedValue(

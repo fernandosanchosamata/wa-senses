@@ -157,6 +157,8 @@ describe("Replay del incidente SENSES — reglas y estado", () => {
 
     // El turno informativo usa conocimiento y no vuelve a cotizar.
     expect(turn(7).llmCalled).toBe(true);
+    expect(turn(7).reply).toContain("cuestionario");
+    expect(turn(7).reply).not.toContain("reserva del espacio");
     expect(turn(7).quotes).toBe(turn(6).quotes);
   });
 

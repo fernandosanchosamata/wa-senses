@@ -1,5 +1,23 @@
 import { describe,it,expect } from 'vitest';
 import { commercialToolReply, catalogReply } from '../../src/commerce/replies';
+import { missingInformationReply } from '../../src/commerce/conversation-response';
+import { pendingQuestionKind } from '../../src/commerce/acceptance';
+
+it('una modalidad vigente solo respalda la modalidad, no el horario ni las preguntas de la sesión',()=>{
+  expect(missingInformationReply('¿Es presencial?',true)).toBeUndefined();
+  expect(missingInformationReply('¿Es presencial?',false)).toContain('No puedo confirmar la modalidad');
+  expect(missingInformationReply('¿Atienden los sábados?',true)).toContain('horario');
+  expect(missingInformationReply('¿Qué me preguntarán en la sesión?',true)).toContain('detalles');
+  expect(missingInformationReply('¿Cuánto cuesta?',false)).toBeUndefined();
+});
+
+it('el catálogo de una sola opción pregunta por dudas sin pedir aceptación',()=>{
+  const result={status:'found',matches:[{name:'Consulta regular',sessions:1,modality:'Presencial',priceMinor:9000,advanceMinor:5000,block:null}]};
+  const reply=catalogReply(result)!;
+  expect(pendingQuestionKind(reply)).toBe('doubts');
+  expect(reply).not.toContain('contratación');
+  expect(catalogReply(result,true)).not.toContain('?');
+});
 import { administrativeMemoryFact } from '../../src/commerce/privacy';
 import { administrativeRequest,safetyRequest } from '../../src/commerce/guard';
 

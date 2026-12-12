@@ -47,7 +47,7 @@ export function redactSecrets(text: string): string {
   return text
     .replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [REDACTED]")
     .replace(/([?&](?:key|api_key|token|access_token)=)[^\s&#"']+/gi, "$1[REDACTED]")
-    .replace(/((?:api[_-]?key|x-goog-api-key|authorization|access_token)["']?\s*[:=]\s*["']?)[^\s,"'}]+/gi, "$1[REDACTED]")
+    .replace(/((?:thought_?signature|api[_-]?key|x-goog-api-key|authorization|access_token)["']?\s*[:=]\s*["']?)[^\s,"'}]+/gi, "$1[REDACTED]")
     .replace(/\b(?:sk-[\w-]{8,}|AIza[\w-]{15,}|AQ\.[\w-]{15,})/g, "[REDACTED]");
 }
 

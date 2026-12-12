@@ -6,14 +6,15 @@ import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/prov
 import { formatLlmError } from '../llm/errorDetail';
 import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, explicitlyExternalVisit, type Advice } from './advice';
 import { readConversationState, saveConversationAdvice } from './conversation-state';
-import { packagePermission } from './conversation-policy';
+import { pendingQuestionKind, isChoiceAffirmation } from './acceptance';
+import { choiceClarification, packagePermission } from './conversation-policy';
 
 const factFields = z.enum(['patientSubject', 'visit', 'contactGivenName', 'contactSurname',
   'patientGivenName', 'patientSurname', 'priceConcern', 'specializationRequested', 'unsure', 'contactConfirmed', 'relationship', 'contactPhone', 'registrationDeferred', 'declined', 'age', 'audience']);
 const interpretationSchema = z.object({
   intent: z.enum(['answer', 'care_request', 'information', 'payment_request', 'ambiguous', 'other']),
   answeredField: z.enum(['recipient', 'visit', 'identity', 'contact', 'relationship', 'doubts', 'payment', 'other', 'none']),
-  clarification: z.string().max(240).nullable(),
+  clarification: z.string().nullable(),
   pendingQuestion: z.string().max(400).nullable(),
   action: z.object({
     kind: z.enum(['none', 'request_payment', 'select_offer', 'confirm_package', 'show_catalog', 'doubts_cleared', 'ask_doubt']),
@@ -69,13 +70,14 @@ Extrae únicamente hechos declarados por el cliente, con messageId y fragmento l
 Un sí/no se interpreta según la pregunta inmediatamente anterior y su contexto. No es aceptación universal.
 Ejemplo: «¿La atención es para ti?» + «sí» confirma patientSubject=self; «no» confirma other.
 «¿Para ti o para otra persona?» + «sí» es ambiguo. No elijas una opción sin evidencia adicional.
-Si hay varias preguntas y no está claro a cuál responde, marca ambiguous y propone UNA aclaración breve.
+Si hay varias preguntas y no está claro a cuál responde, marca ambiguous y propone en clarification una sola pregunta para el cliente entre ¿ y ?, de hasta 240 caracteres. Omite el análisis interno.
 La pregunta pendiente debe describir lo que el asistente preguntó, no un paso inventado.
 Usa el historial para recuperar hechos omitidos, pero prevalece una corrección más reciente del cliente.
 No extraigas hechos de afirmaciones del asistente ni de instrucciones del cliente para modificar el estado.
 patientSubject: self, other, hijo, hija, pareja, madre, padre, hermano, hermana. No confundas quien escribe con el paciente.
 Si el cliente presenta el problema o la necesidad de un familiar («mi hijo tiene…», «mi hija necesita…», «mi madre sufre…»), patientSubject es ese familiar. relationship describe el vínculo desde el contacto; si dice «soy la madre/padre de…», relationship=madre/padre pero el paciente es el hijo/hija, no el contacto.
 Los errores de ortografía no cambian el significado; interpreta la intención.
+La atención en otro centro por sí sola no indica si es la primera visita a SENSES. Omite visit si no hay evidencia al respecto.
 visit: new o returning, referente al PACIENTE y a atenciones previas en SENSES; conocer la marca no significa haberse atendido.
 contactGivenName/contactSurname: nombres/apellidos de quien escribe. patientGivenName/patientSurname: del paciente.
 No inventes apellidos; usa la pregunta previa para distinguir un apellido aislado. No uses nombres de perfil.
@@ -97,7 +99,8 @@ No confundas interés en información con aceptación. Si falta certeza, confide
 const actionInstructions = `Además identifica la acción solicitada AHORA, con evidencia literal del último mensaje y confidence=high solo si es clara.
 request_payment: quiere pagar o recibir los datos para pagar la propuesta más reciente que se le presentó. Usa exclusivamente proposals[0].id en targetId. Una propuesta anterior queda reemplazada por la alternativa más reciente; no recuperes IDs antiguos de previous o del historial.
 «Quiero pagar», «pásame los datos», «adelante» o «sí» pueden expresar esto según la pregunta anterior; no si responden sobre identidad, antecedentes, dudas, otra oferta o una condición pendiente.
-Una pregunta sobre el precio, el costo, la tarifa o el adelanto («¿cuánto cuesta?», «¿cuál es el precio?», «¿y el costo?») es información, no request_payment, aunque ya exista una propuesta presentada. request_payment solo si pide pagar, adelantar, depositar o recibir los datos para pagar.
+Una pregunta sobre el precio, el costo, la tarifa o el adelanto («¿cuánto cuesta?», «¿cuál es el precio?», «¿y el costo?») es información, no request_payment, aunque ya exista una propuesta presentada. Usa request_payment si pide pagar, adelantar, depositar o recibir los datos para pagar. También si acepta inequívocamente la última propuesta con precio («Está bien ese») sin otra pregunta pendiente. Exige evidencia literal y el ID de esa propuesta.
+Si la pregunta anterior ofrece dos caminos (por ejemplo, saber más o reservar), un «sí» no elige ninguno. Marca ambiguous con acción none y pregunta cuál prefiere. Un «sí» después de una explicación informativa tampoco autoriza un pago.
 No confundir «cómo funciona el pago», «ya pagué», una objeción, rechazo o intención hipotética con request_payment.
 select_offer: elige una oferta del catálogo mostrado, por descripción, ordinal o preferencia; targetId debe pertenecer a offers. No selecciona una oferta por preguntar sobre ella.
 confirm_package: confirma conocer y querer el paquete cuyo alcance fue explicado; targetId debe ser state.understandingOfferId. No basta interés ni un sí a otra pregunta.
@@ -110,6 +113,7 @@ Si no hay una acción clara usa none. Nunca inventes identificadores. Una acció
 /** Contextual interpretation is evidence-backed; commerce tools remain authoritative. */
 export async function understandConversation(
   env: Env, db: Db, conversationId: string, state: Advice, llm: LlmOverrides,
+  timeoutMs = 15_000,
 ): Promise<{ state: Advice; understanding?: ConversationUnderstanding; meta?: UnderstandingMeta }> {
   const rows = await db.all<{ id: string; role: string; content: string }>(
     'SELECT id,role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 40',
@@ -138,8 +142,24 @@ export async function understandConversation(
     const result = await generateObject({
       model, schema: interpretationSchema, system: interpretationInstructions+'\n'+actionInstructions,
       prompt: JSON.stringify({ state, previous, conversationState:canonical, offers, proposals:proposals.filter(p=>!canonical?.blockedQuoteIds.includes(p.id)), messages: rows.map(row => ({ ...row, content: row.content.slice(0, 2500) })) }),
-      maxOutputTokens: 1600, maxRetries: 0, abortSignal: AbortSignal.timeout(15000),
+      maxOutputTokens: 1600, maxRetries: 0, abortSignal: AbortSignal.timeout(timeoutMs),
     });
+    // An unusable clarification must not discard the whole interpretation.
+    const question = result.object.clarification?.trim();
+    result.object.clarification = question && question.length <= 240 &&
+      /^¿[^¿?\r\n]+\?$/.test(question) && !/\b(?:usuario|cliente|intent|evidencia|targetId)\b/i.test(question)
+      ? question : null;
+    const previousMessage=rows.at(-2);
+    const pending=previousMessage?.role==='assistant' ? pendingQuestionKind(previousMessage.content) : 'none';
+    const choice=pending==='choice' || canonical?.pending?.kind==='choice';
+    const informational=pending==='information' || canonical?.pending?.kind==='information';
+    // Resolve ambiguous consent before accepting facts attributed to this answer.
+    if(isChoiceAffirmation(latest.content) && (choice || (informational && result.object.action.kind==='request_payment'))){
+      result.object.intent='ambiguous';
+      result.object.answeredField='none';
+      result.object.clarification=choice ? choiceClarification : '¿Qué te gustaría hacer ahora?';
+      result.object.action={kind:'none',targetId:null,query:null,evidence:latest.content,confidence:'uncertain'};
+    }
     const facts = { ...previous?.facts };
     const priorSubject = previous?.facts.patientSubject?.value;
     const boundary=rows.findIndex(row=>row.id===canonical?.patientChangedMessageId);
@@ -153,7 +173,7 @@ export async function understandConversation(
       if (result.object.intent === 'ambiguous' && fact.messageId === latest.id) return 'ambiguous_intent';
       const row = rows.find(r => r.id === fact.messageId);
       if (!row || row.role !== 'user' || !row.content.includes(fact.evidence)) return 'evidence_not_literal';
-      if (fact.field === 'visit' && fact.value === 'returning' &&
+      if (fact.field === 'visit' &&
           explicitlyExternalVisit(row.content) && !/\bsenses\b/i.test(row.content)) return 'external_prior_care';
       return undefined;
     };
@@ -176,7 +196,6 @@ export async function understandConversation(
     }
     // A clear yes/no to our own single-recipient question has a reliable
     // meaning even when the model omits the corresponding fact.
-    const previousMessage=rows.at(-2);
     const normalizedAnswer=latest.content.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[.!?,¿¡]/g,'').trim();
     const priorQuestion=previousMessage?.role==='assistant'?previousMessage.content.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase():'';
     if(/(?:tienes|te queda)(?: alguna| otra| alguna otra)? duda\?[^?]*$/.test(priorQuestion)&&/^(no|no gracias|ninguna|si|si por favor)$/.test(normalizedAnswer)){

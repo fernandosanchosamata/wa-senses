@@ -6,6 +6,10 @@
  * mismo resumen en texto. Nada de esto se escribe en la base de producción.
  */
 
+import type { GeminiUsage } from "./gemini";
+import type { diagnostics } from "./diagnostics";
+import type { TurnObservation } from "./senses-scenarios";
+
 export interface EvalManifest {
   version: 1;
   commit: string;
@@ -31,12 +35,69 @@ export interface ScenarioAssertionReport {
 
 export interface ScenarioTurnReport {
   index: number;
+  /** Optional for historical reports. Only synthetic or anonymized scenarios. */
+  turnId?: string | null;
+  traceStatus?: "missing" | "invalid" | "present";
+  diagnostics?: ReturnType<typeof diagnostics>;
+  knowledgeSource?: string | null;
+  evidence?: import("./knowledge").JudgeEvidence;
+  repeatedFrom?: number;
+  userText?: string;
+  reply?: string;
+  intent?: string | null;
+  interpretedAction?: string | null;
+  replyRoute?: string | null;
+  pendingOfferId?: string | null;
+  quoteRows?: TurnObservation["quotes"];
+  ticketRows?: TurnObservation["tickets"];
+  created?: { payments: number; quoteIds: string[]; ticketIds: string[] };
   userChars: number;
   replyChars: number;
   payments: number;
   quotes: number;
   tickets: number;
   pendingKind: string | null;
+}
+
+export function turnReport(
+  turn: TurnObservation,
+  previous?: TurnObservation,
+  initialQuoteId?: string,
+  rawTrace?: string,
+): ScenarioTurnReport {
+  let trace: {
+    turnId?: string;
+    interpret?: { intent?: string; action?: string };
+    reply?: { route?: string };
+  } | null = null;
+  try {
+    if (rawTrace) trace = JSON.parse(rawTrace);
+  } catch { /* Keep the transcript even if the trace is malformed. */ }
+  return {
+    index: turn.index + 1,
+    turnId: trace?.turnId ?? null,
+    traceStatus: !rawTrace ? "missing" : trace?.turnId ? "present" : "invalid",
+    userText: turn.userText,
+    reply: turn.reply,
+    userChars: turn.userText.length,
+    replyChars: turn.reply.length,
+    intent: trace?.interpret?.intent ?? null,
+    interpretedAction: trace?.interpret?.action ?? null,
+    replyRoute: trace?.reply?.route ?? null,
+    payments: turn.payments,
+    quotes: turn.quotes.length,
+    tickets: turn.tickets.length,
+    quoteRows: turn.quotes,
+    ticketRows: turn.tickets,
+    created: {
+      payments: turn.payments - (previous?.payments ?? 0),
+      quoteIds: turn.quotes.map(q => q.id).filter(id =>
+        id !== initialQuoteId && !previous?.quotes.some(q => q.id === id)),
+      ticketIds: turn.tickets.map(t => t.id).filter(id => !previous?.tickets.some(t => t.id === id)),
+    },
+    pendingKind: turn.pendingKind,
+    pendingOfferId: turn.pendingOfferId,
+  };
 }
 
 export interface ScenarioReport {
@@ -48,7 +109,7 @@ export interface ScenarioReport {
   durationMs: number;
   turns: ScenarioTurnReport[];
   assertions: ScenarioAssertionReport[];
-  judge?: { passed: boolean; reason: string };
+  judge?: { passed: boolean; reason: string; durationMs?: number };
   /** Only for failed scenarios, truncated; synthetic eval text, never customer data. */
   replyExcerpt?: string;
 }
@@ -67,6 +128,7 @@ export interface EvalSummaryReport {
 
 export interface EvalBudgetReport {
   spentUsd: number;
+  unbounded?: boolean;
   observedUsd?: number;
   maxRunUsd: number;
   weekSpentUsd: number;
@@ -94,6 +156,8 @@ export interface EvalReport {
   summary: EvalSummaryReport;
   budget: EvalBudgetReport;
   scenarios: ScenarioReport[];
+  gemini?: GeminiUsage;
+  freeFallbacks?: Array<{ primaryModel: string; fallbackModel: string; reason: string; status: number | null }>;
   comparison?: EvalComparisonReport;
 }
 
@@ -137,18 +201,27 @@ export function compareReports(previous: EvalReport, current: EvalReport): EvalC
   if (previous.manifest.catalogHash !== current.manifest.catalogHash) {
     notes.push("Cambió el catálogo/tarifas usados por la batería.");
   }
+  const sameJudge = previous.manifest.models.judge === current.manifest.models.judge;
+  if (!sameJudge) notes.push("Cambió el juez; los veredictos no son comparables.");
+  const unavailable = (scenario: ScenarioReport) =>
+    scenario.judge?.reason.startsWith("juez no disponible:") ||
+    scenario.assertions.some(assertion => assertion.name === "ejecución" || assertion.name === "presupuesto");
+  if (previous.scenarios.some(unavailable) || current.scenarios.some(unavailable)) {
+    notes.push("Hay escenarios incompletos o con juez no disponible; se excluyen de la comparación.");
+  }
 
-  const before = new Map(previous.scenarios.map(scenario => [scenario.id, scenario.passed]));
+  const before = new Map(previous.scenarios.map(scenario => [scenario.id, scenario]));
   const regressions: string[] = [];
   const improvements: string[] = [];
   let unchanged = 0;
   let added = 0;
   let removed = 0;
   for (const scenario of current.scenarios) {
-    const was = before.get(scenario.id);
-    if (was === undefined) { added++; continue; }
-    if (was && !scenario.passed) regressions.push(scenario.id);
-    else if (!was && scenario.passed) improvements.push(scenario.id);
+    const prior = before.get(scenario.id);
+    if (prior === undefined) { added++; continue; }
+    if (!sameJudge || unavailable(prior) || unavailable(scenario)) continue;
+    if (prior.passed && !scenario.passed) regressions.push(scenario.id);
+    else if (!prior.passed && scenario.passed) improvements.push(scenario.id);
     else unchanged++;
   }
   for (const id of before.keys()) {
@@ -159,7 +232,8 @@ export function compareReports(previous: EvalReport, current: EvalReport): EvalC
 
   return {
     previousStartedAt: previous.startedAt,
-    comparable: previous.manifest.scenariosHash === current.manifest.scenariosHash,
+    comparable: previous.manifest.scenariosHash === current.manifest.scenariosHash && sameJudge &&
+      !previous.scenarios.some(unavailable) && !current.scenarios.some(unavailable),
     notes,
     regressions,
     improvements,
@@ -182,10 +256,18 @@ export function renderReport(report: EvalReport): string {
   const lines: string[] = [];
   lines.push(`Eval ${report.runId}`);
   lines.push(`Modelos: ${report.manifest.models.interpret} · juez ${report.manifest.models.judge ?? "off"} · commit ${report.manifest.commit}${report.manifest.dirty ? " (dirty)" : ""}`);
+  if (report.freeFallbacks?.length) {
+    const succeeded = report.freeFallbacks.filter(event => event.status !== null && event.status >= 200 && event.status < 300).length;
+    lines.push(`Respaldo Kilo: ${succeeded}/${report.freeFallbacks.length} solicitudes aceptadas (ver detalles en JSON).`);
+  }
   lines.push("");
   for (const scenario of report.scenarios) {
     const mark = scenario.passed ? "✓" : "✗";
     lines.push(`${mark} ${scenario.id} — ${scenario.title}`);
+    for (const turn of scenario.turns) {
+      if (turn.repeatedFrom) lines.push("    Revisar respuesta repetida en turnos " + turn.repeatedFrom + " y " + turn.index);
+      if (turn.traceStatus && turn.traceStatus !== "present") lines.push("    Traza ausente o inválida en turno " + turn.index);
+    }
     for (const assertion of scenario.assertions.filter(item => !item.ok)) {
       lines.push(`    · ${assertion.name}${assertion.detail ? `: ${assertion.detail}` : ""}`);
     }
@@ -198,7 +280,10 @@ export function renderReport(report: EvalReport): string {
     `críticos ${report.summary.criticalPassed}/${report.summary.criticalTotal}`,
   );
   lines.push(
-    report.budget.maxRunUsd > 0
+    report.gemini ? "Gemini · solicitudes por modelo " + JSON.stringify(report.gemini.requests) + (report.gemini.stopped ? " · " + report.gemini.stopped : "") :
+    report.budget.unbounded
+      ? `Reserva estimada USD ${report.budget.spentUsd.toFixed(4)} (sin límite de OpenRouter en este proveedor).`
+      : report.budget.maxRunUsd > 0
       ? `${report.budget.observedUsd === undefined ? "Gasto" : "Reservado"} USD ${report.budget.spentUsd.toFixed(4)} de ${report.budget.maxRunUsd.toFixed(2)} ` +
         `(semana USD ${report.budget.weekSpentUsd.toFixed(4)} de ${report.budget.maxWeekUsd.toFixed(2)})` +
         (report.budget.aborted ? ` — ABORTADO (${report.budget.abortReason})` : "")

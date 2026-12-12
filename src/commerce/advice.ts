@@ -250,6 +250,10 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  // the informative/LLM path so the regular consultation is not imposed.
  const asksPrice=/\b(?:cuanto|cuanta|precio|costo|tarifa|valor)\b/.test(s)&&
   !/\b(?:pareja|familiar|evaluacion|paquete|terapia|lenguaje|psicopedagog|certificado|informe|nino|nina|adolescente)\b/.test(s);
+ if(asksPrice && state.externalCare && state.patientSubject && !state.visit && !state.unsure &&
+    !state.juniorRequested && !state.specializationRequested && !state.consultedService){
+  return {query:'consulta sesion regular senior',reason:'external_price_inquiry'};
+ }
  if(asksPrice&&state.patientSubject&&(state.visit||state.unsure)){
   // A price question after a quote was already presented must repeat the
   // authoritative snapshot, not send the customer back to "I need to confirm".

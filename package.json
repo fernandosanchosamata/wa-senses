@@ -18,6 +18,11 @@
     "eval": "tsx scripts/eval/run.ts critical",
     "eval:critical": "tsx scripts/eval/run.ts critical",
     "eval:live": "tsx scripts/eval/run.ts live",
+    "eval:free": "tsx scripts/eval/run.ts free",
+    "eval:gemini": "tsx scripts/eval/run.ts gemini",
+    "eval:kilo": "tsx scripts/eval/run.ts kilo",
+    "eval:groq": "tsx scripts/eval/run.ts groq",
+    "eval:cloudflare": "tsx scripts/eval/run.ts cloudflare",
     "doctor": "node scripts/check-status.mjs",
     "status": "node scripts/check-status.mjs",
     "check:status": "node scripts/check-status.mjs"

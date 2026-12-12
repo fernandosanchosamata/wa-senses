@@ -1,11 +1,13 @@
 import { describe,it,expect,beforeAll,afterAll,beforeEach,vi } from 'vitest';
 import { createTestMiniflare } from '../helpers/miniflareSetup';
+import { continuityTurn } from '../../src/commerce/returning';
+import { TicketsRepo } from '../../src/db/tickets';
 import { Db } from '../../src/db/client';
 import { ConversationsRepo } from '../../src/db/conversations';
 import { MessagesRepo } from '../../src/db/messages';
 import { ensureConversationState,readConversationState,beginConversationTurn,updateConversationState,saveConversationAdvice,bindConversationProposal,recordConversationOutput } from '../../src/commerce/conversation-state';
 import { paymentPermission,planConversationTurn,packagePermission } from '../../src/commerce/conversation-policy';
-import { conversationPlanReply } from '../../src/commerce/conversation-response';
+import { conversationPlanReply, informationalReply } from '../../src/commerce/conversation-response';
 import { advice,saveAdvice } from '../../src/commerce/advice';
 import { CommerceRepo,type Offer } from '../../src/commerce/repo';
 import type { Env } from '../../src/env';
@@ -17,6 +19,40 @@ beforeAll(async()=>{mf=await createTestMiniflare();db=new Db(await mf.getD1Datab
 afterAll(async()=>mf.dispose());
 beforeEach(async()=>{id=(await new ConversationsRepo(db).getOrCreate('zernio',crypto.randomUUID())).id;clock=Date.now()-1000;await repo.save(offer);});
 const message=(text:string,role:'assistant'|'user'='user',calls?:unknown[])=>new MessagesRepo(db).append(id,role,text,{createdAt:++clock,toolCalls:calls});
+it('aclara la referencia sin crear consentimiento cuando falta una acción válida',async()=>{
+  const state=await knownPatient();
+  state.lastUserMessageId='m';
+  state.proposal={id:'q',patientId:state.patient.id,offerId:'regular'};
+  const u=request('m','q','Está bien ese');
+  u.intent='answer';
+  u.action!.kind='none';
+  expect(planConversationTurn(state,'Está bien ese',u)).toMatchObject({kind:'reply',text:expect.stringContaining('¿Deseas continuar')});
+  expect(paymentPermission(state,'Está bien ese',u,'m').allowed).toBe(false);
+  state.blockedQuoteIds.push('q');
+  expect(planConversationTurn(state,'Está bien ese',u).kind).toBe('continue');
+});
+
+it('pide el destinatario tras recibir el nombre y descarta análisis internos',async()=>{
+  const state=await ensureConversationState(db,id);
+  state.lastUserMessageId='m';
+  const u=request('m','q','Ana');
+  u.intent='answer';
+  u.action!.kind='none';
+  u.answeredField='identity';
+  u.facts.contactGivenName={field:'contactGivenName',value:'Ana',messageId:'m',evidence:'Ana',confidence:'high'};
+  expect(planConversationTurn(state,'Me llamo Ana',u)).toMatchObject({text:expect.stringContaining('para ti')});
+  expect(planConversationTurn(state,'Sí',{...u,intent:'ambiguous'})).toMatchObject({text:expect.stringContaining('¿Podrías')});
+});
+
+it('solo confirma la solicitud humana si el ticket sigue abierto en la conversación',async()=>{
+  const ticketId=await new TicketsRepo(db).create({conversationId:id,category:'other',summary:'atención humana',transcript:''});
+  const state=await ensureConversationState(db,id);
+  const followup=()=>continuityTurn({DB:db.d1} as Env,id,state,'Es por un problema con un pago',Date.now(),true);
+  expect(await followup()).toMatchObject({status:'ticket_open'});
+  await db.run("UPDATE tickets SET status='resolved' WHERE id=?",[ticketId]);
+  expect((await followup())?.status).not.toBe('ticket_open');
+});
+
 async function knownPatient(subject='self'){
   await saveAdvice(db,id,{patientSubject:subject,visit:'new',age:30});
   return ensureConversationState(db,id);
@@ -184,6 +220,32 @@ describe('Política central — pregunta tipada y continuidad',()=>{
     const state=(await readConversationState(db,id))!;
     expect(planConversationTurn(state,'quiero sacar una cita de terapia de pareja').kind).toBe('continue');
     expect(planConversationTurn(state,'quiero sacar una cita para evaluación psicológica').kind).toBe('continue');
+  });
+  it.each([
+    ['¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio?', 'choice'],
+    ['En la sesión podrás hablar de tus necesidades.', 'information'],
+  ])('un sí tras %s pide aclaración y no aprueba la propuesta anterior',async (prior,kind)=>{
+    await knownPatient();
+    const q=await quote();
+    await message(prior,'assistant',[{toolName:'conversationPolicy',status:'information_first'}]);
+    const state=(await readConversationState(db,id))!;
+    expect(state.pending?.kind).toBe(kind);
+    const u=request('m',q,'Sí');
+    expect(paymentPermission(state,'Sí',u,'m').allowed).toBe(false);
+    expect(planConversationTurn(state,'Sí',u)).toMatchObject({kind:'reply',reason:'clarification'});
+    expect(paymentPermission(state,'Quiero pagar',request('m',q,'Quiero pagar'),'m').allowed).toBe(true);
+  });
+  it('evita cierres de venta y preguntas de cortesía repetidas sin eliminar aclaraciones necesarias',()=>{
+    const body='La consulta es presencial.';
+    const generic='¿Te queda alguna duda?';
+    const clarify='¿Para qué sede necesitas el horario?';
+    expect(informationalReply(body+' ¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio? 😊',[])).toBe(body);
+    expect(informationalReply(body+' '+generic,['Otra respuesta. '+generic])).toBe(body);
+    expect(informationalReply(body+' '+generic,[])).toContain(generic);
+    expect(informationalReply(body+' '+clarify,[clarify])).toContain(clarify);
+    expect(informationalReply(generic,[generic])).toBe(generic);
+    const factual='¿Quieres saber cómo se verifica el pago?';
+    expect(informationalReply(body+' '+factual,[])).toContain(factual);
   });
   it('reconstruye estado desde D1 tras reiniciar sin perder la pregunta pendiente ni la propuesta',async()=>{
     await knownPatient();const q=await quote();await message('¿Tienes alguna duda sobre la sesión?', 'assistant');
