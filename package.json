@@ -15,7 +15,9 @@
     "db:apply": "wrangler d1 execute senses_bot_db --file=src/db/schema.sql",
     "db:apply:remote": "wrangler d1 execute senses_bot_db --file=src/db/schema.sql --remote",
     "kb:reindex": "tsx scripts/generate-fixtures.ts",
-    "eval": "tsx scripts/eval-bot-live.ts",
+    "eval": "tsx scripts/eval/run.ts critical",
+    "eval:critical": "tsx scripts/eval/run.ts critical",
+    "eval:live": "tsx scripts/eval/run.ts live",
     "doctor": "node scripts/check-status.mjs",
     "status": "node scripts/check-status.mjs",
     "check:status": "node scripts/check-status.mjs"

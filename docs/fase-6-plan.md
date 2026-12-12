@@ -36,7 +36,7 @@ La Fase 6 **no cambia el comportamiento del bot**: construye el sistema que lo m
 
 | Pieza | Estado |
 |---|---|
-| `pnpm eval` → `scripts/eval-bot-live.ts` | 20 escenarios de **un turno** con rúbrica; juez Sonnet; umbral 0.85; **recupera la respuesta con `getUpdates` de Telegram**; corre contra el bot desplegado; sin aislamiento por escenario |
+| `pnpm eval` | Antes: 20 escenarios de **un turno** con rúbrica; juez Sonnet; umbral 0.85; **recuperaba la respuesta con `getUpdates` de Telegram**; corría contra el bot desplegado; sin aislamiento por escenario. Desde la etapa 3 apunta al runner en proceso (`eval:critical`). |
 | `test/fixtures/eval-scenarios.json` | Fuente de los 20 escenarios genéricos (es/en/pt) |
 | Replays SENSES (`test/eval/senses-replay.test.ts`, `senses-continuity.test.ts`, `phase-5-2-*.test.ts`) | Multiturno, orquestación real, D1 local aislado, salida capturada, **modelo e intérprete simulados** |
 | `messages` | `model_used`, tokens de entrada/salida/caché, `tool_calls` por mensaje |
@@ -252,7 +252,7 @@ Pendiente de esta etapa: validar el criterio reconstruyendo el incidente complet
 **Etapa 2 — Métricas.**
 - [x] Consultas SQL de M1–M8.
 - [x] Métricas de **producción** (tráfico real) en el panel (tarjeta en Resumen; esta instancia no tiene pestaña de Costos).
-- [ ] Resultados de **eval** por consola y en un JSON versionado; no van al panel. (Se entrega con el runner de la etapa 3.)
+- [x] Resultados de **eval** por consola y en un JSON versionado; no van al panel. (Entregado con el runner de la etapa 3.)
 - [x] Línea base con datos de prueba.
 - **Criterio:** las métricas detectan repeticiones y alternativas indebidas en un escenario sembrado.
 
@@ -273,20 +273,50 @@ Notas de lectura:
 
 - La tarjeta vive en **Resumen** (`/admin/overview`) y solo refleja tráfico real. Si la tabla `turn_traces` todavía no existe, se muestra un aviso neutro; nunca rompe el panel.
 - Las métricas son **señales, no veredictos**: M2 no prueba que la respuesta fuera mala y M3 puede incluir un pedido legítimo de otra categoría si el intérprete no registró `targetId`.
-- Los resultados de eval siguen fuera del panel: consola y JSON versionado en la etapa 3.
+- Los resultados de eval siguen fuera del panel: consola y JSON versionado (entregados en la etapa 3).
 - Pruebas: `test/observability/metrics.test.ts` (8) cubre métricas puras, D1 real, ventana temporal y esquema ausente; el total de observabilidad queda en 20/20.
 
-**Etapa 3 — Runner y escenarios.**
-- [ ] Modo en proceso con modelo real y D1 aislado.
-- [ ] Eliminar `getUpdates` del modo desplegado.
-- [ ] Escenarios SENSES con asserts deterministas y rúbricas.
-- [ ] Informe por corrida en JSON + resumen legible.
-- **Criterio:** misma batería corre con dos prompts/modelos y produce comparación.
+**Etapa 3 - Runner y escenarios.**
+- [x] Modo en proceso con modelo real y D1 aislado (`eval:live`).
+- [x] Eliminar `getUpdates` del modo desplegado (se eliminó el camino de red; ver límites).
+- [x] Escenarios SENSES con asserts deterministas y rúbricas.
+- [x] Informe por corrida en JSON + resumen legible.
+- [x] Manifiesto de versión por corrida (adelantado desde la etapa 4: la comparación lo necesita).
+- **Criterio:** misma batería y comparación implementadas; la comparación real de los dos modelos queda pendiente de la primera corrida live autorizada.
 
-**Etapa 4 — CI y versionado.**
-- [ ] Manifiesto de versión por corrida.
+**Estado al 12 dic 2026 (etapa 3 implementada):**
+
+| Pieza | Archivo | Qué hace |
+|---|---|---|
+| Runner | `scripts/eval/runner.ts` | Orquesta la batería por escenario con D1 aislado y salida capturada. Modo `critical` (simulado) y `live` (modelo real). |
+| Batería | `scripts/eval/senses-scenarios.ts` | 9 escenarios con `asserts` deterministas y `rubric` opcional; reutilizable en ambos modos. |
+| Presupuesto | `scripts/eval/budget.ts` | Tope por corrida (USD 0.25) y semanal (USD 1, ventana móvil de 7 días), libro local, aborto con resultados parciales. |
+| Reporte | `scripts/eval/report.ts` | JSON `version: 1` + resumen de consola + comparación con la corrida anterior. |
+| Manifiesto | `scripts/eval/manifest.ts` | Commit, estado sucio, hashes de prompt/política/catálogo/batería y modelos. |
+| Juez | `scripts/eval/judge.ts` | Haiku por defecto; Sonnet solo con `EVAL_JUDGE=strong`; nunca decide dinero. |
+| Lanzador | `scripts/eval/run.ts` + `vitest.eval.config.ts` | `pnpm eval:critical` / `pnpm eval:live`, sin depender del shell. La batería **no** corre en `pnpm test`. |
+
+Decisiones de la etapa:
+- **`eval:critical` es el gate por defecto.** No usa red, no gasta y corre la orquestación real con intérprete/modelo simulados.
+- **`eval:live` es el único que gasta.** Exige una clave de modelo y topes válidos; sin ellos no arranca. Avisa con resultados parciales si aborta.
+- **Comparar dos modelos o prompts.** Ejecutar `eval:live` con el modelo A, luego con el modelo B: la segunda corrida compara contra `eval-results/latest-live.json` y lista regresiones/mejoras por escenario. En PowerShell: `$env:EVAL_MODEL='gpt-4.1-mini'; pnpm eval:live` y después `$env:EVAL_MODEL='gpt-5.4-mini'; pnpm eval:live`. Cada corrida respeta el tope semanal compartido.
+- **Presupuesto live.** Solo se permiten endpoints directos de OpenAI y Anthropic con modelos presupuestados. Antes de cada solicitud, incluidos juez y reintentos, se persiste una reserva conservadora basada en el tamaño del cuerpo y el límite de salida. El ledger conserva las reservas aun si falta la respuesta; el JSON muestra por separado el costo observado a partir del uso disponible. Un bloqueo local impide dos corridas live simultáneas con el mismo ledger.
+- **Dinero y consentimiento solo con asserts.** El juez evalúa claridad/empatía y se omite si no hay `ANTHROPIC_API_KEY` o si `EVAL_JUDGE=off`.
+- **La comparación no declara "mejor/peor" por promedio.** Lista regresiones y mejoras por escenario y avisa si cambió el modelo, el prompt, el catálogo o la batería.
+- **`getUpdates` se eliminó.** El modo en proceso captura la salida por el adaptador en memoria. El *smoke* contra un entorno desplegado queda deshabilitado hasta que la Fase 7 entregue la bandeja de salida o un endpoint de pruebas autenticado; no se inventó un canal alternativo.
+- **La batería inicial es de 9 escenarios** (2 incidentes, atención externa, handoff, duda, aceptación, 3 negativos). Los 20 fixtures es/en/pt de `test/fixtures/eval-scenarios.json` siguen validados por su prueba y se usarán como base del modo live de un turno cuando exista entorno de pruebas.
+
+Verificación (12 dic 2026):
+- `pnpm eval:critical`: **9/9 aprobados, 7/7 críticos, umbral 85%**, en ~41 s, sin red. Reporte en `eval-results/<runId>.json` (ignorado por git; `version: 1`).
+- `pnpm typecheck`: exit 0.
+- Suites relacionadas (observabilidad, eval/regresión, agent, stub, budget, index, runner puro): **109/109**.
+- `eval:live` **no se ejecutó**: este entorno no tiene claves de modelo ni autorización de gasto. La ruta está implementada y protegida por topes, pero su primera corrida queda pendiente de autorización.
+- Límites conocidos: en modo live la recuperación de conocimiento (`knowledgeForTurn`) sigue simulada en el harness; el modo desplegado no está disponible hasta la Fase 7; el dump de trazas por corrida no se exporta todavía al reporte.
+
+**Etapa 4 - CI y versionado.**
 - [ ] Job `eval:critical` en cada PR y `eval:live` programado.
 - [ ] Plantilla de PR con tabla comparativa.
+- [x] Manifiesto de versión por corrida (adelantado a la etapa 3).
 - **Criterio:** un cambio de prompt se acepta o rechaza con evidencia reproducible.
 
 ## Riesgos y mitigaciones
@@ -298,7 +328,7 @@ Notas de lectura:
 | Juez LLM decidiendo sobre dinero | Prohibido por diseño: dinero solo con asertos |
 | No determinismo del modelo | Temperatura 0, 3 repeticiones, umbrales; nunca una sola corrida |
 | Base de tests roja | Gate acotado a `eval:critical`; deuda separada |
-| `getUpdates` pierde mensajes | Captura directa; el modo desplegado queda solo como humo |
+| `getUpdates` pierde mensajes | Captura directa en proceso; el modo desplegado queda deshabilitado hasta la bandeja de salida de la Fase 7 |
 | Romper producción | Esquema aditivo, interruptor, sin cambios de reglas comerciales |
 
 ## Criterios de aceptación de la fase

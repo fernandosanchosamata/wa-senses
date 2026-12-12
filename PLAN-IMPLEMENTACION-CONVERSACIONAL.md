@@ -204,17 +204,20 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 **Prioridad: necesaria. Objetivo: detectar regresiones y explicar cada respuesta sin depender de suposiciones.**
 
-- [ ] Ejecutar escenarios multitur­no sobre la orquestación real con D1 aislado y captura fiable de salida; reemplazar la recuperación incorrecta de respuestas salientes mediante `getUpdates`.
-- [ ] Aislar identidad, estado y catálogo por escenario para evitar contaminación entre pruebas.
-- [ ] Evaluar estados, herramientas, consentimiento, importes y repeticiones con comprobaciones deterministas.
-- [ ] Añadir evaluaciones con LLM real en un entorno de pruebas; usar juez/revisión humana para claridad y empatía, no como única validación de pagos.
+- [X] Ejecutar escenarios multitur­no sobre la orquestación real con D1 aislado y captura fiable de salida; reemplazar la recuperación incorrecta de respuestas salientes mediante `getUpdates`.
+- [X] Aislar identidad, estado y catálogo por escenario para evitar contaminación entre pruebas.
+- [X] Evaluar estados, herramientas, consentimiento, importes y repeticiones con comprobaciones deterministas.
+- [X] Añadir evaluaciones con LLM real en un entorno de pruebas; usar juez/revisión humana para claridad y empatía, no como única validación de pagos. *(Implementado; la primera corrida live queda pendiente de claves y autorización de gasto.)*
 - [ ] Integrar los escenarios críticos en CI y versionar política, prompt, modelo y datos del catálogo usados en evaluaciones.
 - [X] Añadir `turnId` y trazas de intención, hechos aceptados, acción permitida/bloqueada, cambios de estado, fuentes y resultado de entrega.
 
 **Avance (11 dic 2026):** trazas implementadas en `src/observability/turn-trace.ts` y `turn_traces` en el esquema. Registran intención, hechos aceptados y rechazados con motivo, plan de política, catálogo, cotización, aceptación y ruta de respuesta. La entrega real queda para la Fase 7. Redacción probada (sin teléfonos, correos, referencias ni claves) y escritura best-effort con interruptor `TURN_TRACE`. Pruebas: 10 nuevas en `test/observability/`; 46/46 en las suites relacionadas.
+
 - [X] Registrar latencia y consumo del intérprete y generador, incluidas las rutas con respuesta fija.
 - [X] Medir preguntas repetidas, dudas no respondidas, alternativas económicas indebidas, errores de aceptación y recuperación; no usar “menos handoffs” como sinónimo de mejor calidad.
 - [X] Minimizar información sensible en trazas y comprobar que no aparecen credenciales.
+
+**Avance (etapa 3, 12 dic 2026):** runner en proceso en `scripts/eval/` con dos modos. `eval:critical` corre la orquestación real con D1 aislado, intérprete/modelo simulados y salida capturada: **9/9 escenarios, 7/7 críticos**, sin red ni gasto. `eval:live` usa modelo real, juez Haiku opcional y tope duro de USD 0.25 por corrida / USD 1 por semana con aborto y resultados parciales; no arranca sin clave ni topes válidos. La captura por `getUpdates` se eliminó; el modo desplegado queda pendiente de la bandeja de salida de la Fase 7. Cada corrida deja un JSON `version: 1` con manifiesto (commit, hashes de prompt/política/catálogo/batería, modelos) y comparación por escenario. `pnpm typecheck` exit 0; 109/109 pruebas relacionadas. La corrida live no se ejecutó: no hay claves de modelo ni autorización de gasto en este entorno.
 
 **Avance (etapa 2, 11 dic 2026):** `src/observability/metrics.ts` calcula M1–M8 sobre `turn_traces` y las tablas comerciales, con lectura best-effort (si el esquema aún no está aplicado devuelve vacío en lugar de romper el panel). El Resumen muestra una tarjeta “Calidad y costo — últimos 30 días” con repeticiones, dudas sin fuente, alternativas indebidas, aceptaciones bloqueadas, duplicados, p95 y costo del mes; los eval no van al panel. Duplicados de tickets abiertos y de pagos por propuesta quedan como centinelas estructurales (índices únicos), y los duplicados reales se miden por cotizaciones repetidas de la misma versión y comprobantes repetidos por pago. Pruebas nuevas: 8 (métricas puras + D1 real).
 

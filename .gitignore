@@ -25,3 +25,6 @@ docs/_recon-digest.json
 
 # Local implementation roadmap; do not publish.
 /PLAN-CORRECCIONES.local.md
+
+# Salidas del eval (Fase 6): reportes locales y libro de gasto.
+eval-results/

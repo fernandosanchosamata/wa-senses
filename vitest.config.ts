@@ -35,7 +35,7 @@ export default defineConfig({
     //
     // `exclude` reemplaza el valor por defecto en vez de sumarse, así que hay que
     // reponerlo con configDefaults o se pierde el filtro de node_modules.
-    exclude: [...configDefaults.exclude, "**/._*"],
+    exclude: [...configDefaults.exclude, "**/._*", "test/eval/live/**"],
     pool: "forks",
     maxWorkers: 1,
     fileParallelism: false,

@@ -18,7 +18,7 @@ type CapturedSend = {
   interChunkDelayMs?: number;
 };
 
-type QueuedUnderstanding = {
+export type QueuedUnderstanding = {
   intent: string;
   answeredField?: string;
   clarification?: string | null;
@@ -65,18 +65,26 @@ vi.mock("../../src/replies/sender", () => ({
   }),
 }));
 
-vi.mock("../../src/llm/runTurn", () => ({
-  isReadOnlyTool: (name: string) => ['searchKb', 'catalogQuery', 'getPaymentStatus'].includes(name),
-  runLlmTurn: vi.fn(async (args: unknown) => {
-    harnessState.llmCalls.push(args);
-    const next = harnessState.llmQueue.shift();
-    if (next === undefined) {
-      harnessState.llmErrors.push("unexpected_llm_call");
-      throw new Error("Unexpected LLM call in deterministic scenario");
-    }
-    return typeof next === "function" ? (next as (a: unknown) => unknown)(args) : next;
-  }),
-}));
+// `EVAL_MODE=live` (only set by the eval runner) keeps the real model and the
+// real interpreter. Every other suite gets the deterministic scripted path.
+// The check is inlined in each factory because `vi.mock` factories run before
+// this module body evaluates (a shared top-level const would be in TDZ).
+
+vi.mock("../../src/llm/runTurn", async (importOriginal) => {
+  if (process.env.EVAL_MODE === "live") return await importOriginal();
+  return {
+    isReadOnlyTool: (name: string) => ['searchKb', 'catalogQuery', 'getPaymentStatus'].includes(name),
+    runLlmTurn: vi.fn(async (args: unknown) => {
+      harnessState.llmCalls.push(args);
+      const next = harnessState.llmQueue.shift();
+      if (next === undefined) {
+        harnessState.llmErrors.push("unexpected_llm_call");
+        throw new Error("Unexpected LLM call in deterministic scenario");
+      }
+      return typeof next === "function" ? (next as (a: unknown) => unknown)(args) : next;
+    }),
+  };
+});
 
 vi.mock("../../src/llm/knowledge-context", () => ({
   knowledgeForTurn: vi.fn(async () => {
@@ -89,19 +97,24 @@ vi.mock("../../src/llm/capabilities", () => ({
   checkOpenRouterModels: vi.fn(async () => undefined),
 }));
 
-vi.mock("../../src/llm/provider", () => ({
-  createModel: () => ({
-    model: {},
-    modelId: "test-model",
-    supportsPromptCache: false,
-    provider: "openai",
-  }),
-  llmCredentialValues: () => [],
-  fallbackModel: () => null,
-}));
+vi.mock("../../src/llm/provider", async (importOriginal) => {
+  if (process.env.EVAL_MODE === "live") return await importOriginal();
+  return {
+    createModel: () => ({
+      model: {},
+      modelId: "test-model",
+      supportsPromptCache: false,
+      provider: "openai",
+    }),
+    llmCredentialValues: () => [],
+    fallbackModel: () => null,
+  };
+});
 
-vi.mock("../../src/commerce/understanding", () => ({
-  understandConversation: vi.fn(async (_env: unknown, db: any, conversationId: string, adviceState: any) => {
+vi.mock("../../src/commerce/understanding", async (importOriginal) => {
+  if (process.env.EVAL_MODE === "live") return await importOriginal();
+  return {
+    understandConversation: vi.fn(async (_env: unknown, db: any, conversationId: string, adviceState: any) => {
     const queued = harnessState.understandingQueue.shift();
     if (!queued) return { state: adviceState };
 
@@ -179,8 +192,9 @@ vi.mock("../../src/commerce/understanding", () => ({
       [JSON.stringify(understanding), conversationId],
     );
     return { state, understanding };
-  }),
-}));
+    }),
+  };
+});
 
 import { createTestMiniflare } from "./miniflareSetup";
 import { Db } from "../../src/db/client";
@@ -190,6 +204,7 @@ import { SettingsRepo } from "../../src/db/settings";
 import { CommerceRepo, type Offer } from "../../src/commerce/repo";
 import { SupportAgent } from "../../src/agent";
 import { validPriceConcernFact } from "../../src/commerce/advice";
+import { readConversationState } from "../../src/commerce/conversation-state";
 import type { Env } from "../../src/env";
 
 export const SENSES_OFFERS: Array<Omit<Offer, "updated_at">> = [
@@ -281,6 +296,7 @@ export async function createSensesScenario(options?: { channelUserId?: string })
     KB_REINDEX_TOKEN: "test",
     KB: { query: vi.fn(), upsert: vi.fn(), deleteByIds: vi.fn() },
     AI: { run: vi.fn() },
+    ...liveBindings(),
   } as unknown as Env;
 
   const db = new Db(env.DB);
@@ -322,10 +338,45 @@ export async function createSensesScenario(options?: { channelUserId?: string })
   };
 }
 
+/** Real-provider bindings for `EVAL_MODE=live`; ignored by scripted tests. */
+function liveBindings(): Record<string, string> {
+  if (process.env.EVAL_MODE !== "live") return {};
+  const keys = [
+    "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "XAI_API_KEY", "GOOGLE_API_KEY",
+    "OPENROUTER_API_KEY", "LLM_PROVIDER", "LLM_FALLBACK_PROVIDER", "LLM_FALLBACK_MODEL",
+    "ANTHROPIC_MODEL_FAST", "ANTHROPIC_MODEL_SMART", "OPENAI_MODEL_FAST", "OPENAI_MODEL_SMART",
+    "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL",
+  ];
+  const picked: Record<string, string> = { TURN_TRACE: "1" };
+  for (const key of keys) {
+    const value = process.env[key];
+    if (value) picked[key] = value;
+  }
+  if (process.env.EVAL_MODEL) {
+    picked.OPENAI_MODEL_FAST = process.env.EVAL_MODEL;
+    picked.OPENAI_MODEL_SMART = process.env.EVAL_MODEL;
+    picked.LLM_PROVIDER = "openai";
+  }
+  return picked;
+}
+
 export interface TurnOptions {
   understanding?: QueuedUnderstanding;
   llmReply?: string;
   knowledge?: unknown;
+}
+
+export interface ObservedQuote {
+  id: string;
+  offerId: string;
+  offerVersion: number;
+  status: string;
+}
+
+export interface ObservedTicket {
+  id: string;
+  category: string | null;
+  status: string;
 }
 
 export interface TurnResult {
@@ -336,6 +387,20 @@ export interface TurnResult {
   assistantToolCalls: unknown[];
   payments: number;
   quotes: number;
+  /** Snapshot after the turn; empty when the turn skipped before state init. */
+  pendingKind: string | null;
+  pendingOfferId: string | null;
+  owner: "bot" | "team" | null;
+  intent: string | null;
+  priceConcern: string | null;
+  juniorRequested: boolean;
+  quoteRows: ObservedQuote[];
+  ticketRows: ObservedTicket[];
+  /** Real model usage of this turn, when the model route ran (live mode). */
+  modelUsed: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  tokensCached: number;
 }
 
 function lastSendText(sends: CapturedSend[]): string {
@@ -347,9 +412,14 @@ export async function runScenarioTurn(
   text: string,
   options: TurnOptions = {},
 ): Promise<TurnResult> {
-  if (harnessState.understandingQueue.length || harnessState.llmQueue.length) {
+  if (process.env.EVAL_MODE === undefined &&
+      (harnessState.understandingQueue.length || harnessState.llmQueue.length)) {
     throw new Error("A previous turn left queued mocks; the fixture is out of sync");
   }
+  // The eval runner always queues a scripted fallback, even when a fixed route
+  // answers first. Clear leftovers instead of treating them as a desync.
+  harnessState.understandingQueue.length = 0;
+  harnessState.llmQueue.length = 0;
   harnessState.outbox.length = 0;
   harnessState.llmCalls.length = 0;
   harnessState.llmErrors.length = 0;
@@ -357,7 +427,8 @@ export async function runScenarioTurn(
   harnessState.knowledge = options.knowledge;
 
   if (options.understanding) harnessState.understandingQueue.push(options.understanding);
-  if (options.llmReply !== undefined) {
+  // In live mode there is no scripted queue: the real model does the work.
+  if (options.llmReply !== undefined && process.env.EVAL_MODE !== "live") {
     harnessState.llmQueue.push({
       text: options.llmReply,
       inputTokens: 1,
@@ -375,8 +446,11 @@ export async function runScenarioTurn(
   await scenario.agent.processBuffer();
 
   const sends = [...harnessState.outbox];
-  const assistant = await scenario.db.first<{ tool_calls: string | null }>(
-    "SELECT tool_calls FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",
+  const assistant = await scenario.db.first<{
+    tool_calls: string | null; model_used: string | null;
+    input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null;
+  }>(
+    "SELECT tool_calls,model_used,input_tokens,output_tokens,cached_input_tokens FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",
     [scenario.conversationId],
   );
   let assistantToolCalls: unknown[] = [];
@@ -393,15 +467,38 @@ export async function runScenarioTurn(
     "SELECT COUNT(*) AS n FROM commercial_quotes WHERE conversation_id=?",
     [scenario.conversationId],
   );
+  const quoteRows = await scenario.db.all<{ id: string; offer_id: string; offer_version: number; status: string }>(
+    "SELECT id,offer_id,offer_version,status FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at,id",
+    [scenario.conversationId],
+  );
+  const ticketRows = await scenario.db.all<{ id: string; category: string | null; status: string }>(
+    "SELECT id,category,status FROM tickets WHERE conversation_id=?",
+    [scenario.conversationId],
+  );
+  const state = await readConversationState(scenario.db, scenario.conversationId);
 
   return {
     reply: lastSendText(sends),
     sends,
-    llmCalled: harnessState.llmCalls.length > 0,
+    llmCalled: harnessState.llmCalls.length > 0 || !!assistant?.model_used,
     knowledgeCalled: harnessState.knowledgeCalls.length > 0,
     assistantToolCalls,
     payments: payments?.n ?? 0,
     quotes: quotes?.n ?? 0,
+    pendingKind: state?.pending?.kind ?? null,
+    pendingOfferId: state?.pending?.offerId ?? null,
+    owner: state?.owner?.kind ?? null,
+    intent: state?.interpretation?.intent ?? null,
+    priceConcern: state?.recommendation?.priceConcern ?? null,
+    juniorRequested: state?.recommendation?.juniorRequested === true,
+    quoteRows: quoteRows.map(row => ({
+      id: row.id, offerId: row.offer_id, offerVersion: row.offer_version, status: row.status,
+    })),
+    ticketRows,
+    modelUsed: assistant?.model_used ?? null,
+    tokensIn: assistant?.input_tokens ?? 0,
+    tokensOut: assistant?.output_tokens ?? 0,
+    tokensCached: assistant?.cached_input_tokens ?? 0,
   };
 }
 

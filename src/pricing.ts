@@ -64,3 +64,19 @@ export function costOfUsage(model: ModelId, usage: Usage): number {
     usage.output * (rates.output / 1_000_000)
   );
 }
+
+/**
+ * Costo para presupuestos con tope duro. Si el id del modelo no tiene tarifa
+ * conocida, usa la tarifa más cara del catálogo para no subestimar el gasto.
+ * `costOfUsage` sigue siendo la estimación operativa; esta función es la red de
+ * seguridad de los eval y de cualquier tope que no deba superarse.
+ */
+export function costOfUsageConservative(model: ModelId, usage: Usage): number {
+  if (RATES[model]) return costOfUsage(model, usage);
+  const rates: Rates = { input: 5.0, cacheRead: 0.5, output: 25.0 };
+  return (
+    (usage.input - usage.cached) * (rates.input / 1_000_000) +
+    usage.cached * (rates.cacheRead / 1_000_000) +
+    usage.output * (rates.output / 1_000_000)
+  );
+}

@@ -8,8 +8,10 @@
  * image- and voice-input handling).
  *
  * Consumed by:
- *   - `scripts/eval-bot-live.ts` (`pnpm eval`) to drive the live bot, and
+ *   - el eval live de un turno (pendiente de un entorno de pruebas desplegado), y
  *   - unit tests that assert the fixture set stays well-formed.
+ *
+ * La batería multiturno de SENSES vive en `scripts/eval/senses-scenarios.ts`.
  *
  * The JSON is the single source of truth; this file just adds the type shape
  * and a couple of light invariants so a malformed fixture fails loudly.

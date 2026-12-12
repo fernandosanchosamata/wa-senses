@@ -5,6 +5,7 @@ import {
   buildJudgePrompt,
   summarize,
   JUDGE_MODEL,
+  JUDGE_MODEL_STRONG,
   DEFAULT_THRESHOLD,
   type EvalFixture,
   type EvalResult,
@@ -146,8 +147,11 @@ describe("summarize", () => {
 });
 
 describe("constantes del runner", () => {
-  it("usa Sonnet 4.x como juez", () => {
-    expect(JUDGE_MODEL).toBe("claude-sonnet-4-5-20250929");
+  it("usa Haiku como juez económico por defecto", () => {
+    expect(JUDGE_MODEL).toBe("claude-haiku-4-5-20251001");
+  });
+  it("deja Sonnet para la revisión manual", () => {
+    expect(JUDGE_MODEL_STRONG).toBe("claude-sonnet-4-5-20250929");
   });
   it("umbral por defecto = 0.85", () => {
     expect(DEFAULT_THRESHOLD).toBe(0.85);
