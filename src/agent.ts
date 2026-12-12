@@ -420,6 +420,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
           intent:understanding.intent,
           answeredField:understanding.answeredField,
           action:understanding.action?.kind??null,
+          targetId:understanding.action?.targetId??null,
           fields:Object.keys(understanding.facts??{}),
         });
         trace?.metaInfo({messageId:understanding.messageId});
@@ -438,6 +439,11 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
     const conversationState=cfg.sensesCommercial?await readConversationState(db,convId):undefined;
     if(conversationState) trace?.metaInfo({revisionBefore:conversationState.revision??null,revisionAfter:conversationState.revision??null});
+    if(conversationState) trace?.stage('state',{
+      revision:conversationState.revision??null,
+      pendingKind:conversationState.pending?.kind??null,
+      pendingOfferId:conversationState.pending?.offerId??null,
+    });
     if(conversationState&&!capturedReceiptReply&&!receiptContext?.images.length){
       const contact=await continuityTurn(this.env,convId,conversationState,combined,lastUserMsg.created_at,cfg.enabledToolNames.includes('handoffHuman'));
       if(contact){
@@ -764,6 +770,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if (contactCollection && (contactCollection.mode !== "idle" || contactCollection.fields.name?.confirmed)) system.push({ role: "system", content: collectionInstructions(contactCollection) });
 
     const knowledge = await knowledgeForTurn(this.env, combined, cfg.enabledToolNames.includes("searchKb"), history);
+    trace?.stage('knowledge',{found:!!knowledge,count:knowledge?.result?.results?.length??0});
     if (knowledge) {
       system.push({ role: "system", content: knowledge.system });
       console.log("[knowledge]", { status: knowledge.result.status, count: knowledge.result.results.length, automatic: true });

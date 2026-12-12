@@ -2,6 +2,7 @@ import { conversationContact } from "./conversations";
 import type { Env } from "../../env";
 import { Db } from "../../db/client";
 import { layout } from "./layout";
+import { productionMetrics } from "../../observability/metrics";
 import { handoffNotifyStatus } from "../../tools/handoffHuman";
 import { loadNoticeConfig } from "../../notifications/settings";
 import { connectionsSummary } from "./conexiones";
@@ -91,6 +92,47 @@ export async function renderOverview(env: Env): Promise<string> {
 
   // --- Mejoras sugeridas -------------------------------------------------------------
   const proposedSuggestions = await new SuggestionsRepo(db).listProposed();
+
+  // --- Calidad y costo (Fase 6, etapa 2) --------------------------------------------
+  // Lectura best-effort: si el esquema de trazas aún no está aplicado, la
+  // tarjeta explica cómo activarse en lugar de romper el Resumen.
+  const quality = await productionMetrics(env, 30);
+  const qualityChip = (label: string, value: string, tone: "ok" | "warn" | "neutral" = "neutral") => {
+    const color = tone === "warn" ? "var(--bad)" : tone === "ok" ? "var(--ok)" : "var(--muted)";
+    return `<div style="min-width:118px;flex:1;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel)">
+      <div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:600;color:${color};line-height:1.1">${esc(value)}</div>
+      <div style="font-size:10.5px;color:var(--dim);margin-top:3px;letter-spacing:.03em">${esc(label)}</div>
+    </div>`;
+  };
+  const qualityDuplicates = quality ? quality.m5.duplicateQuotes + quality.m5.duplicateOpenTickets
+    + quality.m5.duplicatePayments + quality.m5.duplicateReceipts : 0;
+  const qualityCard = `
+    <section class="card bg-panel border border-line p-[18px]" style="animation-delay:.2s">
+      <div class="flex items-center justify-between">
+        <div class="font-display font-semibold text-[15px] text-cream flex items-center gap-2">
+          <i data-lucide="gauge" width="16" height="16" class="text-accent"></i>
+          Calidad y costo — últimos 30 días
+        </div>
+        <span style="font-size:9px;letter-spacing:.05em;color:var(--dim);border:1px solid var(--line);padding:1px 6px">tráfico real</span>
+      </div>
+      ${quality ? `
+        <div class="text-[11px] text-dim mt-1 mb-3">${quality.turns} turnos en ${quality.conversations} conversaciones · ${quality.completed} respondidos · ${quality.skipped} omitidos · ${quality.failed} con error</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${qualityChip("Preguntas repetidas", String(quality.m1.repeatedQuestions), quality.m1.repeatedQuestions > 0 ? "warn" : "ok")}
+          ${qualityChip("Dudas sin fuente", `${quality.m2.withoutSource}/${quality.m2.informationTurns}`, quality.m2.withoutSource > 0 ? "warn" : "ok")}
+          ${qualityChip("Alternativas indebidas", String(quality.m3.improperAlternatives), quality.m3.improperAlternatives > 0 ? "warn" : "ok")}
+          ${qualityChip("Aceptaciones bloqueadas", String(quality.m4.blockedAcceptances), quality.m4.blockedAcceptances > 0 ? "warn" : "ok")}
+          ${qualityChip("Duplicados", String(qualityDuplicates), qualityDuplicates > 0 ? "warn" : "ok")}
+          ${qualityChip("Latencia p95", quality.m7.p95Ms === null ? "—" : `${(quality.m7.p95Ms / 1000).toFixed(1)} s`)}
+          ${qualityChip("Costo IA del mes", quality.m8.costUsdMonth === null ? "—" : `USD ${quality.m8.costUsdMonth.toFixed(2)}`)}
+        </div>
+        ${quality.m4.blockedAcceptances > 0 ? `<div class="text-[11px] text-dim mt-2">Motivos de bloqueo: ${esc(Object.entries(quality.m4.byReason).map(([reason, count]) => `${reason} (${count})`).join(" · "))}</div>` : ""}
+      ` : `
+        <div class="text-[12px] text-dim mt-2" style="line-height:1.5">
+          Todavía no hay trazas en este bot. La tarjeta se llena sola cuando el esquema de la Fase 6 esté aplicado y el bot atienda turnos reales.
+        </div>
+      `}
+    </section>`;
 
   // --- Markup: actividad + estado del agente -----------------------------------------
   const activityChart = `
@@ -253,6 +295,8 @@ export async function renderOverview(env: Env): Promise<string> {
         ${activityChart}
 
       </section>
+
+      ${qualityCard}
 
       <section class="grid grid-cols-1 lg:grid-cols-[1.55fr_1fr] gap-[14px]">
         ${recentConversations}

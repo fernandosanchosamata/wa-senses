@@ -148,12 +148,17 @@ export class TurnTrace {
     this.finished = true;
     try {
       const db = new Db(this.env.DB);
-      const last = await db.first<{ role: string; content: string; tool_calls: string | null }>(
-        'SELECT role,content,tool_calls FROM messages WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',
-        [this.conversationId],
-      );
-      let lastTool: string | null = null;
-      if (last?.role === 'assistant') {
+      // Only a completed turn that answered has a reply to describe. Looking at
+      // the last message of the conversation would attribute an old reply to a
+      // skipped/failed turn.
+      const last = this.status === 'completed'
+        ? await db.first<{ content: string; tool_calls: string | null }>(
+            "SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? ORDER BY created_at DESC,id DESC LIMIT 1",
+            [this.conversationId, this.startedAt],
+          )
+        : null;
+      if (last) {
+        let lastTool: string | null = null;
         try {
           const calls = JSON.parse(last.tool_calls ?? '[]') as Array<{ toolName?: string }>;
           lastTool = calls.find(call => typeof call?.toolName === 'string')?.toolName ?? null;

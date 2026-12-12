@@ -250,11 +250,31 @@ Decisiones de implementación tomadas:
 Pendiente de esta etapa: validar el criterio reconstruyendo el incidente completo con trazas reales de la batería (requiere un volcado de trazas por corrida, que llega con el runner de la etapa 3).
 
 **Etapa 2 — Métricas.**
-- [ ] Consultas SQL de M1–M8.
-- [ ] Métricas de **producción** (tráfico real) en el panel, reutilizando la página de Costos.
-- [ ] Resultados de **eval** por consola y en un JSON versionado; no van al panel.
-- [ ] Línea base con datos de prueba.
+- [x] Consultas SQL de M1–M8.
+- [x] Métricas de **producción** (tráfico real) en el panel (tarjeta en Resumen; esta instancia no tiene pestaña de Costos).
+- [ ] Resultados de **eval** por consola y en un JSON versionado; no van al panel. (Se entrega con el runner de la etapa 3.)
+- [x] Línea base con datos de prueba.
 - **Criterio:** las métricas detectan repeticiones y alternativas indebidas en un escenario sembrado.
+
+**Estado al 11 dic 2026 (etapa 2 implementada):**
+
+| Métrica | Cómo se calcula | Fuente |
+|---|---|---|
+| M1 Repetición | Mismo `pending.kind` en dos turnos completados seguidos de una conversación | `turn_traces` |
+| M2 Duda sin fuente | Turno `information` resuelto por el modelo sin conocimiento recuperado ni catálogo encontrado (las rutas fijas ya tienen fuente) | `turn_traces` |
+| M3 Alternativa indebida | Cotización no-Senior en conversación trazada sin `priceConcern` aceptado y sin pedido explícito de esa oferta | trazas + `commercial_quotes` |
+| M4 Errores de aceptación | Aceptación solicitada y no concedida, agrupada por motivo; pagos sin propuesta | trazas + `commercial_payments` |
+| M5 Duplicados | Misma oferta y versión cotizada 2+ veces; 2+ comprobantes por pago. Tickets abiertos y pagos por propuesta son centinelas: los índices únicos los impiden | tablas comerciales |
+| M6 Recuperación | Tras una aceptación bloqueada, un turno posterior volvió a responder | `turn_traces` |
+| M7 Latencia | p50/p95 global y por ruta (fija vs modelo) | `turn_traces` |
+| M8 Costo | Tokens de entrada/salida y costo IA acumulado del mes | `turn_traces` + `budget.ts` |
+
+Notas de lectura:
+
+- La tarjeta vive en **Resumen** (`/admin/overview`) y solo refleja tráfico real. Si la tabla `turn_traces` todavía no existe, se muestra un aviso neutro; nunca rompe el panel.
+- Las métricas son **señales, no veredictos**: M2 no prueba que la respuesta fuera mala y M3 puede incluir un pedido legítimo de otra categoría si el intérprete no registró `targetId`.
+- Los resultados de eval siguen fuera del panel: consola y JSON versionado en la etapa 3.
+- Pruebas: `test/observability/metrics.test.ts` (8) cubre métricas puras, D1 real, ventana temporal y esquema ausente; el total de observabilidad queda en 20/20.
 
 **Etapa 3 — Runner y escenarios.**
 - [ ] Modo en proceso con modelo real y D1 aislado.

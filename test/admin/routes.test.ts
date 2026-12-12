@@ -97,6 +97,7 @@ describe("admin routes — auth", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("mensajes");
+    expect(html).toContain("Calidad y costo");
   });
 });
 

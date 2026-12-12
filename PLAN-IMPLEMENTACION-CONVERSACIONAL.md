@@ -212,9 +212,11 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 - [X] Añadir `turnId` y trazas de intención, hechos aceptados, acción permitida/bloqueada, cambios de estado, fuentes y resultado de entrega.
 
 **Avance (11 dic 2026):** trazas implementadas en `src/observability/turn-trace.ts` y `turn_traces` en el esquema. Registran intención, hechos aceptados y rechazados con motivo, plan de política, catálogo, cotización, aceptación y ruta de respuesta. La entrega real queda para la Fase 7. Redacción probada (sin teléfonos, correos, referencias ni claves) y escritura best-effort con interruptor `TURN_TRACE`. Pruebas: 10 nuevas en `test/observability/`; 46/46 en las suites relacionadas.
-- [ ] Registrar latencia y consumo del intérprete y generador, incluidas las rutas con respuesta fija.
-- [ ] Medir preguntas repetidas, dudas no respondidas, alternativas económicas indebidas, errores de aceptación y recuperación; no usar “menos handoffs” como sinónimo de mejor calidad.
-- [ ] Minimizar información sensible en trazas y comprobar que no aparecen credenciales.
+- [X] Registrar latencia y consumo del intérprete y generador, incluidas las rutas con respuesta fija.
+- [X] Medir preguntas repetidas, dudas no respondidas, alternativas económicas indebidas, errores de aceptación y recuperación; no usar “menos handoffs” como sinónimo de mejor calidad.
+- [X] Minimizar información sensible en trazas y comprobar que no aparecen credenciales.
+
+**Avance (etapa 2, 11 dic 2026):** `src/observability/metrics.ts` calcula M1–M8 sobre `turn_traces` y las tablas comerciales, con lectura best-effort (si el esquema aún no está aplicado devuelve vacío en lugar de romper el panel). El Resumen muestra una tarjeta “Calidad y costo — últimos 30 días” con repeticiones, dudas sin fuente, alternativas indebidas, aceptaciones bloqueadas, duplicados, p95 y costo del mes; los eval no van al panel. Duplicados de tickets abiertos y de pagos por propuesta quedan como centinelas estructurales (índices únicos), y los duplicados reales se miden por cotizaciones repetidas de la misma versión y comprobantes repetidos por pago. Pruebas nuevas: 8 (métricas puras + D1 real).
 
 ### Validación de la fase
 
