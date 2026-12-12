@@ -1,5 +1,6 @@
 import type { CommerceRepo } from './repo';
 import { catalogRequest } from './catalog-request';
+import { readConversationState } from './conversation-state';
 import { publicDescription } from './public-offers';
 
 export interface CatalogContext { query:string; offerIds:string[]; awaitingAge?:boolean }
@@ -28,8 +29,12 @@ export const cancelsCatalog=(text:string)=>/\b(olvida(?:lo)?|cambiemos de tema|y
 
 /** Reuse persisted catalog results, never infer IDs from model prose. */
 export async function loadCatalogContext(repo:CommerceRepo,conversationId:string):Promise<CatalogContext|null>{
+ const boundary=(await readConversationState(repo.db,conversationId))?.patientChangedMessageId;
+ const switched=boundary?await repo.db.first<{created_at:number}>('SELECT created_at FROM messages WHERE conversation_id=? AND id=?',[conversationId,boundary]):null;
+ if(boundary&&!switched)return null;
+ const since=Math.max(Date.now()-24*60*60_000,switched?.created_at??0);
  const rows=await repo.db.all<{role:string;content:string;tool_calls:string|null}>(
-  'SELECT role,content,tool_calls FROM messages WHERE conversation_id=? AND created_at>? ORDER BY created_at DESC,id DESC LIMIT 30',[conversationId,Date.now()-24*60*60_000]);
+  'SELECT role,content,tool_calls FROM messages WHERE conversation_id=? AND created_at>? ORDER BY created_at DESC,id DESC LIMIT 30',[conversationId,since]);
  for(const row of rows){
   if(row.role==='user'&&cancelsCatalog(row.content))return null;
   if(row.role!=='assistant'||!row.tool_calls)continue;

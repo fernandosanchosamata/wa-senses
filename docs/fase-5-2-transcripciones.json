@@ -1,0 +1,178 @@
+{
+  "R1-saludo-hijo-precio": [
+    {
+      "user": "hola\nbuenos tardes",
+      "reply": "👋✨ ¡Bienvenido(a) a Senses Psicólogos! 💙\nGracias por contactarnos 😊\n\nEstamos aquí para brindarte orientación y acompañamiento psicológico en un ambiente de confianza, empatía y profesionalismo 🌿\n\n📩 Déjanos tu nombre y tu consulta, y con gusto te responderemos lo antes posible.",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "soy pedro, mi hijo tiene problemas en el colegio y no sé a dónde llevarlo",
+      "reply": "¿Tu hijo ya ha recibido atención en SENSES o sería su primera consulta? 😊",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "la primera consulta",
+      "reply": "Perfecto. Como sería la primera atención de tu hijo, una opción para comenzar es la Consulta o sesión regular, presencial.\n\nEs un espacio para conversar con un psicólogo sobre lo que le preocupa a tu hijo y recibir orientación sobre los siguientes pasos.\n\nTiene un valor de S/ 90.00. El adelanto es de S/ 50.00 y el saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora. ¿Tienes alguna duda sobre la sesión? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "y ¿cuánto cuesta?",
+      "reply": "Consulta o sesión regular (presencial) cuesta S/ 90.00 💙. Puedes dar un adelanto de S/ 50.00 y quedaría un saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora. ¿Tienes alguna duda? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "hola",
+      "reply": "Claro 😊, retomemos la Consulta o sesión regular que conversamos para la primera atención de tu hijo en SENSES. Para avanzar, falta confirmar que deseas continuar con la propuesta presentada. Después podrás realizar el adelanto y enviarnos el comprobante por aquí para que el equipo revise el pago y coordine contigo el día y la hora. ¿Deseas continuar con esta propuesta?",
+      "quotes": 1,
+      "payments": 0
+    }
+  ],
+  "R2-atencion-externa-tarifa": [
+    {
+      "user": "Me atendí en otro centro y quiero retomar terapia individual para mí",
+      "reply": "Paquete de terapia individual\nTerapia individual presencial\n6 sesiones · Presencial\nPrecio: S/ 450.00. Adelanto: S/ 50.00.",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "La primera",
+      "reply": "Paquete de terapia individual\nTerapia individual presencial\nIncluye 6 sesiones.\n¿Conoces en qué consiste este paquete y deseas que prepare la propuesta? Si necesitas orientación para elegir, podemos revisar la Consulta o sesión regular.",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "Sí",
+      "reply": "Paquete de terapia individual (presencial) cuesta S/ 450.00 💙. Puedes dar un adelanto de S/ 50.00 y quedaría un saldo de S/ 400.00. El adelanto no confirma la cita: el equipo coordina el día y la hora. ¿Tienes alguna duda? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "¿Qué precio tienen los paquetes de terapia individual?",
+      "reply": "No encontré coincidencias con esa descripción en el catálogo. ¿Qué servicio quieres consultar?",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "¿Qué precio tienen los paquetes de terapia individual?",
+      "reply": "Paquete de terapia individual\nTerapia individual presencial\n6 sesiones · Presencial\nPrecio: pendiente de confirmar. Faltan datos o validaciones para cotizar esta opción.",
+      "quotes": 0,
+      "payments": 0
+    }
+  ],
+  "R3-informacion-sin-presion": [
+    {
+      "user": "¿Qué me van a preguntar?",
+      "reply": "Podrás conversar con el psicólogo sobre lo que te preocupa.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Entiendo",
+      "reply": "Con gusto 😊. Si tienes otra duda, aquí estoy.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "¿cuánto cuesta?",
+      "reply": "Consulta o sesión regular (presencial) cuesta S/ 90.00 💙. Puedes dar un adelanto de S/ 50.00 y quedaría un saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora. ¿Tienes alguna duda? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "sí",
+      "reply": "¿Te gustaría que te comparta los detalles de la sesión?",
+      "quotes": 1,
+      "payments": 0
+    }
+  ],
+  "R4-continuador": [
+    {
+      "user": "Ya me atendí en SENSES y quiero retomar para mí",
+      "reply": "Gracias por volver a SENSES 😊. Consulta o sesión regular (presencial) cuesta S/ 90.00 💙. Puedes dar un adelanto de S/ 50.00 y quedaría un saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora.\n\nSi prefieres, también puedo solicitar una llamada con un psicólogo especializado del Call Center. ¿Prefieres continuar por aquí con la sesión o pedir la llamada?",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Sí",
+      "reply": "¿Prefieres tomar la sesión regular por aquí o solicitar una llamada personalizada? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "No quiero una llamada",
+      "reply": "Podemos seguir por aquí, sin llamada 😊. ¿Deseas continuar con la propuesta de la sesión regular que te presenté?",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Sí estoy de acuerdo",
+      "reply": "Te comparto las instrucciones oficiales para hacer el adelanto. Adelanto: S/ 50.00.\nYape: 900 000 000\nTitular: Senses Psicólogos\n\nEl pago queda pendiente de verificación y no confirma la cita por sí solo.\n\nPara coordinar tu sesión, necesito confirmar un dato que aún no tengo disponible por aquí. ¿Cuál es el nombre y apellido de la persona que recibirá la atención? 😊",
+      "quotes": 1,
+      "payments": 1
+    },
+    {
+      "user": "Quiero terapia para mi hijo",
+      "reply": "¿Tu hijo ya ha recibido atención en SENSES o sería su primera consulta? 😊",
+      "quotes": 0,
+      "payments": 0
+    },
+    {
+      "user": "la primera",
+      "reply": "Perfecto. Como sería la primera atención de tu hijo, una opción para comenzar es la Consulta o sesión regular, presencial.\n\nEs un espacio para conversar con un psicólogo sobre lo que le preocupa a tu hijo y recibir orientación sobre los siguientes pasos.\n\nTiene un valor de S/ 90.00. El adelanto es de S/ 50.00 y el saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora. ¿Tienes alguna duda sobre la sesión? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Ahora es para mi otro hijo",
+      "reply": "¿Tu hijo ya ha recibido atención en SENSES o sería su primera consulta? 😊",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Ya me atendí en SENSES y quiero retomar para mí",
+      "reply": "Gracias por volver a SENSES 😊. Consulta o sesión regular (presencial) cuesta S/ 90.00 💙. Puedes dar un adelanto de S/ 50.00 y quedaría un saldo de S/ 40.00. El adelanto no confirma la cita: el equipo coordina el día y la hora.\n\nSi prefieres, también puedo solicitar una llamada con un psicólogo especializado del Call Center. ¿Prefieres continuar por aquí con la sesión o pedir la llamada?",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "La llamada",
+      "reply": "Para que el Call Center pueda llamarte, ¿a qué número prefieres que te contacten? Incluye el código de país, por favor.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Cancelar la llamada",
+      "reply": "Entendido. No solicitaré la llamada. Podemos seguir conversando por aquí 😊.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Quiero una llamada",
+      "reply": "Para que el Call Center pueda llamarte, ¿a qué número prefieres que te contacten? Incluye el código de país, por favor.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "+51987654321",
+      "reply": "Con gusto 😊. Tu solicitud quedó registrada para que un psicólogo especializado de nuestro Call Center pueda orientarte de manera personalizada.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "Quiero una llamada",
+      "reply": "La solicitud de llamada ya está registrada para el Call Center 😊.",
+      "quotes": 1,
+      "payments": 0
+    },
+    {
+      "user": "¿Cuánto cuesta una consulta?",
+      "reply": "",
+      "quotes": 1,
+      "payments": 0
+    }
+  ]
+}

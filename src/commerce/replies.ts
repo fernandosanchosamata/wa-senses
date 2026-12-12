@@ -34,7 +34,7 @@ export interface QuoteReplyContext {
 }
 
 /** A successful catalog read remains useful even if the model cannot narrate it. */
-export function catalogReply(value:unknown):string|undefined {
+export function catalogReply(value:unknown, informationOnly=false):string|undefined {
   if(!value||typeof value!=='object')return;
   const result=value as {status?:string;humanPricing?:boolean;pendingCount?:number;needsAge?:boolean;requestedAudience?:string;matches?:Array<{name:string;category?:string;description?:string;audienceStatus?:string;ageMin?:number|null;ageMax?:number|null;modality?:string;sessions?:number|null;priceMinor?:number|null;advanceMinor?:number|null;block?:string|null}>};
   if(result.status==='guidance')return (value as {message?:string}).message;
@@ -47,6 +47,7 @@ export function catalogReply(value:unknown):string|undefined {
   });
   const sameService=new Set(result.matches.map(o=>o.name)).size===1;
   const body=rows.join('\n\n');
+  if(informationOnly&&!result.needsAge)return publicCommercialText(body);
   const single=result.matches.length===1?result.matches[0]:undefined;
   const closing=single
     ? !single.block&&single.audienceStatus!=='pending'&&typeof single.priceMinor==='number'&&typeof single.advanceMinor==='number'
@@ -63,7 +64,7 @@ export function commercialToolReply(name:string,value:unknown,context?:QuoteRepl
   if(r.error==='participants_clarification_required')return typeof r.message==='string'&&r.message.trim()
     ? publicCommercialText(r.message)
     : 'Claro 💙. Antes de preparar la propuesta, ¿la sesión sería para ti o desean asistir los dos?';
-  if(['first_consultation_required','package_understanding_required','visit_required','patient_age_required','returning_handoff_required'].includes(String(r.error)))return publicCommercialText(String(r.message));
+  if(['first_consultation_required','package_understanding_required','visit_required','patient_age_required','continuation_regular_only'].includes(String(r.error)))return publicCommercialText(String(r.message));
   if(r.error==='audience_pending')return 'Antes de cotizar, nuestro equipo debe confirmar el público y las edades atendidas por este servicio. No voy a solicitarte un pago mientras falte esa información.';
   if(r.error==='audience_excluded')return 'Esta opción no corresponde al público o la edad indicados. Podemos revisar otra opción del catálogo.';
   if(name==='submitPaymentReceipt'&&r.receiptId){
@@ -71,7 +72,7 @@ export function commercialToolReply(name:string,value:unknown,context?:QuoteRepl
     return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nUna vez validado, nos pondremos en contacto contigo tan pronto haya un psicólogo disponible para coordinar el día y la hora de tu cita. 🗓️\n\nTe enviaremos la confirmación de tu cita cuando el horario esté acordado y registrado. 😊';
   }
   if(r.error==='payment_instructions_missing')return 'Todavía no tengo configurados los datos oficiales para el pago. Nuestro equipo debe confirmarlos antes de que puedas hacer el adelanto. No hay una cita confirmada.';
-  if(r.error==='explicit_acceptance_required')return 'Para continuar necesito que confirmes el servicio y el costo de la propuesta presentada. Puedes responder «Sí, estoy de acuerdo» si deseas continuar.';
+  if(r.error==='explicit_acceptance_required')return 'No pude registrar la aceptación de la propuesta. No se generó una solicitud de pago.';
   if(r.error==='quote_not_available'||r.error==='quote_changed')return 'Necesito presentarte una propuesta actualizada antes de solicitar el adelanto. La anterior venció o sus datos cambiaron. ¿Qué servicio quieres revisar?';
   if(r.error)return 'Gracias por tu paciencia 💙. Necesitamos que nuestro equipo revise los datos para poder continuar. Por ahora, esta gestión sigue pendiente de confirmación. Si enviaste un comprobante, puedes consultarnos por aquí para confirmar que quedó recibido. 😊';
   if(name==='quoteService'&&typeof r.priceMinor==='number'&&typeof r.advanceMinor==='number'&&typeof r.balanceMinor==='number') {

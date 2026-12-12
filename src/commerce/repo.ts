@@ -54,12 +54,22 @@ export class CommerceRepo {
     }
     return audienceStatus(offer,request);
   }
-  async search(query: string) {
+  async search(query: string, scope?: {packages:boolean; terms:string[]; regularOnly?:boolean}) {
     const requested=audienceRequest(query);
     const normalized = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const tokens = normalized(query).split(/\s+/).filter(t => t.length > 2 && !/^\d+$/.test(t) && !['cuanto','cuesta','precio','tarifa','para','una','del','las','los','por','nino','ninos','nina','ninas','infantil','adolescente','adolescentes','adulto','adultos','anos'].includes(t));
     const allServices=query.trim()==='*'||(!tokens.length&&(requested.audience!==undefined||requested.age!==undefined));
-    const ranked = (await this.list()).filter(o => o.active).map(o => ({o,
+    const ranked = (await this.list()).filter(o => {
+      if (!o.active || !scope) return !!o.active;
+      if(scope.regularOnly&&!regular(o))return false;
+      const name=normalized(o.name);
+      if(scope.packages&&!/\bpaquetes?\b/.test(name))return false;
+      const words=normalized(o.name+' '+o.description).split(/[^a-z]+/);
+      return scope.terms.every(term=>['virtual','presencial'].includes(term)
+        ?normalized(o.modality||'').split(/[^a-z]+/).includes(term)
+        :words.includes(term)||
+        (term==='terapia'&&/\batencion familiar y de pareja\b|\blenguaje y comunicacion\b/.test(name)));
+    }).map(o => ({o,
       score: tokens.reduce((score,t) => score + (normalized(`${o.name} ${o.category}`).includes(t) ? 2 : normalized(o.description).includes(t) ? 1 : 0),0),
     })).filter(entry => allServices||entry.score > 0).sort((a,b)=>b.score-a.score);
     // Keep equally relevant categories together; do not mix weaker keyword hits
@@ -88,6 +98,7 @@ export class CommerceRepo {
   }
   async quote(conversationId: string, offerId: string) {
     if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]))return {error:'safety_handoff_pending'};
+    if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND status='in_progress' LIMIT 1",[conversationId]))return {error:'human_responsibility'};
     const offer = await this.get(offerId);
     if (!offer) return {error:'offer_not_found'};
     const policyBlock=await quoteAdvice(this,conversationId,offer);if(policyBlock)return policyBlock;
@@ -113,6 +124,7 @@ export class CommerceRepo {
       return message?{error:reason,message}:{error:reason};
     };
     if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND category='safety' AND status!='resolved' LIMIT 1",[conversationId]))return block('safety_handoff_pending');
+    if(await this.db.first("SELECT id FROM tickets WHERE conversation_id=? AND status='in_progress' LIMIT 1",[conversationId]))return block('human_responsibility');
     const q = current;
     const conversationState=await readConversationState(this.db,conversationId);
     if(conversationState&&(conversationState.blockedQuoteIds.includes(quoteId)||conversationState.proposal?.id!==quoteId))return block('quote_changed');
@@ -130,6 +142,10 @@ export class CommerceRepo {
     }
     const last = await this.db.first<{id:string;content:string;created_at:number}>("SELECT id,content,created_at FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
     if(!last)return block('explicit_acceptance_required');
+    if(conversationState?.pending){
+      const question=await this.db.first<{created_at:number}>('SELECT created_at FROM messages WHERE id=? AND conversation_id=?',[conversationState.pending.messageId,conversationId]);
+      if(question&&question.created_at>=last.created_at)return block('explicit_acceptance_required');
+    }
     // The quote must still be the latest proposal. A replaced or newer proposal
     // cannot be accepted by answering an older presentation.
     const latestQuote=await this.db.first<{id:string}>('SELECT id FROM commercial_quotes WHERE conversation_id=? ORDER BY created_at DESC,id DESC LIMIT 1',[conversationId]);

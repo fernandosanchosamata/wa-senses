@@ -4,7 +4,7 @@ import { Db } from '../db/client';
 import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
-import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, type Advice } from './advice';
+import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, explicitlyExternalVisit, type Advice } from './advice';
 import { readConversationState, saveConversationAdvice } from './conversation-state';
 import { packagePermission } from './conversation-policy';
 
@@ -106,8 +106,11 @@ export async function understandConversation(
     [conversationId],
   );
   rows.reverse();
-  const latest = rows.at(-1);
+  const latest = [...rows].reverse().find(row => row.role === 'user');
   if (!latest || latest.role !== 'user' || /\[IMAGE_URL:/.test(latest.content)) return { state };
+  // A response prepared during buffering may have a later timestamp than the
+  // user turn. It is not evidence the user had seen when they wrote.
+  rows.splice(rows.indexOf(latest) + 1);
   const metadata = await db.first<{ metadata: string | null }>('SELECT metadata FROM conversations WHERE id=?', [conversationId]);
   let previous: ConversationUnderstanding | undefined;
   try { previous = JSON.parse(metadata?.metadata ?? '{}').conversationUnderstanding; } catch { /* Legacy metadata. */ }
@@ -134,7 +137,8 @@ export async function understandConversation(
     const accepted = result.object.facts.filter(fact => fact.confidence === 'high' && validFact(fact) &&
       !(canonical?.patientChangedMessageId&&patientFields.has(fact.field)&&(boundary<0||rows.findIndex(row=>row.id===fact.messageId)<boundary)) &&
       !(result.object.intent === 'ambiguous' && fact.messageId === latest.id) &&
-      rows.some(row => row.id === fact.messageId && row.role === 'user' && row.content.includes(fact.evidence)));
+      rows.some(row => row.id === fact.messageId && row.role === 'user' && row.content.includes(fact.evidence) &&
+        !(fact.field==='visit'&&fact.value==='returning'&&explicitlyExternalVisit(row.content)&&!/\bsenses\b/i.test(row.content))));
     accepted.sort((a, b) => rows.findIndex(row => row.id === a.messageId) - rows.findIndex(row => row.id === b.messageId));
     for (const fact of accepted) {
       const existing = facts[fact.field];
@@ -170,14 +174,12 @@ export async function understandConversation(
     }
     // Deterministic bridge: if the interpreter extracted the relative but not
     // the patient, the customer's own words still identify who needs care.
-    if(!facts.patientSubject){
-      const inferred=subjectIn(latest.content);
-      if(inferred)facts.patientSubject={field:'patientSubject',value:inferred,messageId:latest.id,evidence:latest.content,confidence:'high'};
-    }
+    const inferred=subjectIn(latest.content);
+    if(inferred)facts.patientSubject={field:'patientSubject',value:inferred,messageId:latest.id,evidence:latest.content,confidence:'high'};
     const subject = facts.patientSubject?.value;
     if (subject && ['self', 'other', 'hijo', 'hija', 'pareja', 'madre', 'padre', 'hermano', 'hermana'].includes(subject)) {
       if ((priorSubject && priorSubject !== subject) || (state.patientSubject && state.patientSubject !== subject)) {
-        delete state.visit; delete state.age; delete state.audience;
+        delete state.visit; delete state.externalCare; delete state.callbackTicketId; delete state.age; delete state.audience;
         delete state.understoodOfferId; delete state.understandingOfferId;
         delete state.juniorRequested; delete state.specializationRequested;
         for (const field of ['visit', 'patientGivenName', 'patientSurname','age','audience','relationship','unsure','priceConcern','specializationRequested'] as const) {
@@ -187,7 +189,8 @@ export async function understandConversation(
       state.patientSubject = subject;
     }
     const visit = facts.visit?.value;
-    if (visit === 'new' || visit === 'returning') state.visit = visit;
+    if ((visit === 'new' || visit === 'returning') &&
+      (facts.visit?.messageId===latest.id || (!state.visit&&!state.externalCare))) state.visit = visit;
     const concern = facts.priceConcern?.value;
     if (concern === 'explicit' || concern === 'undecided') state.priceConcern = concern;
     const concernIndex=rows.findIndex(row=>row.id===facts.priceConcern?.messageId);

@@ -3,6 +3,8 @@ import { SettingsRepo } from '../db/settings';
 import type { Env } from '../env';
 import { handoffHumanTool } from '../tools/handoffHuman';
 import { humanHandoffReply } from '../notifications/handoff-reply';
+import { declinesCallback } from './returning';
+import { readConversationState } from './conversation-state';
 
 export const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export function safetyRequest(text:string) {
@@ -29,6 +31,10 @@ export async function sensesGuard(env:Env,conversationId:string,text:string):Pro
     return 'Quedó registrada tu autorización para recibir promociones por WhatsApp. Puedes retirarla escribiendo «No quiero recibir publicidad».';
   }
   const administrative=administrativeRequest(text);
+  if(!safety&&administrative&&declinesCallback(text)){
+    const pending=(await readConversationState(db,conversationId))?.pending?.kind;
+    if(pending==='continuity_choice'||pending==='callback_phone')return null;
+  }
   if(!safety&&!administrative)return null;
   let handoff:{ticketId?:string;outcomes?:{channel:string;status:string}[]}={};
   try {

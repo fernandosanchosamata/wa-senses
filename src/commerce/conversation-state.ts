@@ -5,7 +5,7 @@ import type { ConversationUnderstanding } from './understanding';
 import { pendingQuestionKind, type PendingKind } from './acceptance';
 
 export interface PendingQuestion {
-  kind: PendingKind | 'identity' | 'relationship' | 'service_scope';
+  kind: PendingKind | 'identity' | 'relationship' | 'service_scope' | 'continuity_choice' | 'callback_phone';
   purpose: 'collect' | 'explain' | 'accept' | 'choose';
   messageId: string;
   patientId: string;
@@ -94,7 +94,7 @@ export async function updateConversationState(
 /** Lazy, non-destructive migration of in-flight conversations. No remote SQL migration. */
 export async function ensureConversationState(db: Db, id: string): Promise<ConversationState> {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const row = await db.first<{ metadata: string | null; open_ticket_id: string | null }>('SELECT metadata,open_ticket_id FROM conversations WHERE id=?', [id]);
+    const row = await db.first<{ metadata: string | null; open_ticket_id: string | null }>("SELECT c.metadata,t.id AS open_ticket_id FROM conversations c LEFT JOIN tickets t ON t.id=c.open_ticket_id AND t.status!='resolved' AND (t.category!='continuation' OR t.status='in_progress') WHERE c.id=?", [id]);
     if (!row) throw new Error('Conversation not found');
     const existing = stateFromMetadata(row.metadata);
     if (existing) return existing;
@@ -141,7 +141,7 @@ export async function beginConversationTurn(db: Db, id: string, messageId: strin
   const anotherSame = /\b(?:mi otr[oa]|otr[oa] de mis)\b/.test(normalize(text));
   const changed = !!nextSubject && (!!current?.patient.subject && nextSubject !== current.patient.subject || anotherSame);
   const quotes = changed ? await db.all<{ id: string }>('SELECT id FROM commercial_quotes WHERE conversation_id=?', [id]) : [];
-  const ticket=await db.first<{id:string}>("SELECT t.id FROM conversations c JOIN tickets t ON t.id=c.open_ticket_id WHERE c.id=? AND t.status!='resolved'",[id]);
+  const ticket=await db.first<{id:string}>("SELECT t.id FROM conversations c JOIN tickets t ON t.id=c.open_ticket_id WHERE c.id=? AND t.status!='resolved' AND (t.category!='continuation' OR t.status='in_progress')",[id]);
   return updateConversationState(db, id, state => {
     if (state.lastUserMessageId === messageId) return false;
     state.lastUserMessageId = messageId;
@@ -173,7 +173,7 @@ export async function saveConversationAdvice(db: Db, id: string, advice: Advice,
   const quotes = changed ? await db.all<{ id: string }>('SELECT id FROM commercial_quotes WHERE conversation_id=?', [id]) : [];
   return updateConversationState(db, id, state => {
     if (changed) {
-      resetPatient(state, advice.patientSubject!, messageId ?? '', quotes.map(q => q.id));
+      resetPatient(state, advice.patientSubject!, messageId ?? advice.evidenceMessageId ?? state.lastUserMessageId ?? '', quotes.map(q => q.id));
       const currentFacts = Object.fromEntries(Object.entries(interpretation?.facts ?? {}).filter(([, f]) => f?.messageId === messageId));
       if (interpretation) interpretation = { ...interpretation, facts: currentFacts };
       // Only facts about the NEW patient from this exact turn can survive.
@@ -220,6 +220,8 @@ function setPending(state: ConversationState, messageId: string, text: string, c
   const askingScope=diagnostics.some(c=>c.status==='package_understanding_required');
   if(askingDoubt)kind='doubts';
   if(askingScope)kind='service_scope';
+  const continuity=diagnostics.find(c=>c.toolName==='continuityContact')?.status;
+  if(continuity==='continuity_choice'||continuity==='callback_phone'||continuity==='acceptance')kind=continuity;
   state.pending = kind === 'none' ? undefined : { kind, purpose: kind === 'acceptance' ? 'accept' : kind === 'doubts' || kind === 'information' ? 'explain' : kind === 'choice' || kind === 'catalog' ? 'choose' : 'collect',
     messageId, patientId: state.patient.id, quoteId: state.proposal?.id };
   if(askingDoubt&&state.pending)state.pending.purpose='collect';

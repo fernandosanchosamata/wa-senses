@@ -22,8 +22,11 @@ function lastQuestion(text:string):string {
   const n=normalize(text);
   const end=n.lastIndexOf('?');
   if(end<0)return '';
+  const opening=n.lastIndexOf('¿',end);
+  if(opening>n.lastIndexOf('?',end-1))return n.slice(opening+1,end).trim();
   // Only the final question, not every clause since the previous question mark.
-  const start=Math.max(n.lastIndexOf('.',end-1),n.lastIndexOf('!',end-1),n.lastIndexOf('?',end-1));
+  const sentenceEnd=n.slice(0,end).replace(/(?<=\d)\.(?=\d)/g,' ').lastIndexOf('.');
+  const start=Math.max(sentenceEnd,n.lastIndexOf('!',end-1),n.lastIndexOf('?',end-1));
   return n.slice(start+1,end).replace(/[¿¡]/g,'').trim();
 }
 
@@ -40,7 +43,7 @@ export function pendingQuestionKind(assistantText:string):PendingKind {
   if(/\bo\b/.test(q))return 'choice';
   if(/\b(?:sobre que opcion|que servicio|que servicios)\b/.test(q))return 'catalog';
   if(/\b(?:deseas|quieres)\b/.test(q)&&
-    /\b(?:continuar|contratar|avanzar|pagar|propuesta|adelanto|condiciones)\b/.test(q))return 'acceptance';
+    /\b(?:continuar|contratar|contratacion|avanzar|pagar|propuesta|adelanto|condiciones)\b/.test(q))return 'acceptance';
   if(/\b(?:confirmas|aceptas)\b/.test(q)&&/\b(?:servicio|costo|precio|propuesta|adelanto|condiciones)\b/.test(q))return 'acceptance';
   if(/\b(?:estas|estan) de acuerdo\b/.test(q))return 'acceptance';
   return 'information';

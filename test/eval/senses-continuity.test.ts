@@ -4,8 +4,43 @@ import {SupportAgent} from '../../src/agent';
 import {saveAdvice} from '../../src/commerce/advice';
 import {readConversationState,updateConversationState} from '../../src/commerce/conversation-state';
 import {CommerceRepo} from '../../src/commerce/repo';
+import {MessagesRepo} from '../../src/db/messages';
 
 describe('Fase 5 — orquestación real, reinicio y cambio de paciente',()=>{
+  it('reconoce un saludo agrupado, al hijo y su respuesta contextual de retorno',async()=>{
+    const sc=await createSensesScenario({channelUserId:'phase52a-returning'});
+    try {
+      const welcome=await runScenarioTurn(sc,'hola\nbuenos tardes');
+      expect(welcome.reply).toContain('👋✨');
+      const request=await runScenarioTurn(sc,'Mi hijo se porta mal y no sé qué hacer');
+      expect(request.reply).toContain('Tu hijo');
+      expect(request.reply).not.toContain('La atención sería para ti');
+      const answer=await runScenarioTurn(sc,'Ya recibió una hace un mes, pero queremos retomar.',{
+        understanding:{intent:'care_request'},
+      });
+      expect(answer.reply).not.toContain('sería su primera consulta');
+      const state=await readConversationState(sc.db,sc.conversationId);
+      expect(state?.recommendation.visit).toBe('returning');
+      expect(answer.payments).toBe(0);
+    } finally {await sc.dispose();}
+  });
+  it('no convierte «Entiendo» en un cierre y avanza tras una confirmación explícita vinculada',async()=>{
+    const sc=await createSensesScenario({channelUserId:'phase52a-acceptance'});
+    try {
+      await saveAdvice(sc.db,sc.conversationId,{patientSubject:'hijo',visit:'new'});
+      const quote=await seedPresentedSeniorQuote(sc);
+      const presentation=await sc.db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='assistant'",[sc.conversationId]);
+      expect(await new CommerceRepo(sc.env).markPresented(quote,presentation!.id)).toBe(true);
+      const ack=await runScenarioTurn(sc,'Entiendo');
+      expect(ack.reply).not.toMatch(/pago|contratación|confirma/i);
+      expect(ack.payments).toBe(0);
+      await new MessagesRepo(sc.db).append(sc.conversationId,'assistant','¿Confirmas que deseas seguir con la contratación de la consulta para tu hijo por S/ 90.00?');
+      const result=await runScenarioTurn(sc,'Sí estoy de acuerdo',{understanding:{intent:'answer'}});
+      expect(result.payments).toBe(1);
+      expect(result.reply).toContain('Yape');
+      expect(result.reply).not.toContain('Puedes responder');
+    } finally {await sc.dispose();}
+  });
   it('actualiza una propuesta vencida sin reiniciar los datos ni quedar en un bucle de avisos',async()=>{
     const sc=await createSensesScenario({channelUserId:'phase5-expired'});
     try{

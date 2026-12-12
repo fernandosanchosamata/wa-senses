@@ -17,7 +17,6 @@
     {
       "turn": 1,
       "user": "hola",
-      "understanding": { "intent": "other", "answeredField": "none" },
       "expect": {
         "kind": "welcome",
         "contains": ["Bienvenido"],

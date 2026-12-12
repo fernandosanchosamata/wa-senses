@@ -34,7 +34,7 @@ export function validPriceConcernFact(value:string|undefined,evidence:string|und
  if(value==='undecided')return undecidedPriceConcern.test(normalize(evidence));
  return false;
 }
-const questionStarters=/^(?:(?:a|y|pero|entonces|oye|hola|disculpa|disculpe)\s+)?(?:por ?que|porque|para que|que|cual|quien|como|cuando|donde|cuanto|cuanta|cuantos|cuantas|hay|puedo|podria|tienen|tienes|seria|incluye|sirve|funciona|dime|explica|explicame|necesito saber|quisiera saber|me gustaria saber)\b/;
+const questionStarters=/^(?:(?:a|y|pero|entonces|oye|hola|disculpa|disculpe)\s+)?(?:por ?que|porque|para que|que|cual(?:es)?|quien|como|cuando|donde|cuanto|cuanta|cuantos|cuantas|hay|puedo|podria|tienen|tienes|seria|incluye|sirve|funciona|dime|explica|explicame|necesito saber|quisiera saber|me gustaria saber)\b/;
 /**
  * Distinguishes a real question from an unspecific "I have a doubt". The
  * interpreter may label both as `ask_doubt`, but only the second one should
@@ -55,7 +55,7 @@ const canonicalRelative=(word:string):string=>{
  const normalized=word==='ijo'?'hijo':word==='hja'?'hija':word;
  return normalized==='nino'||normalized==='nene'?'hijo':normalized==='nina'||normalized==='nena'?'hija':normalized;
 };
-const patientNeed=/\b(?:tiene|tienen|presenta|presentan|necesita|necesitan|sufre|sufren|le pasa|les pasa|quiere|quieren|no se a donde|llevar|atender|consulta\w*|terapia\w*|ayuda\w*|problem\w*|dificultad\w*|diagnostic\w*|tratamiento\w*|evaluacion\w*)\b/;
+const patientNeed=/\b(?:tiene|tienen|presenta|presentan|necesita|necesitan|sufre|sufren|le pasa|les pasa|se porta mal|se comporta mal|quiere|quieren|no se a donde|llevar|atender|consulta\w*|terapia\w*|ayuda\w*|problem\w*|dificultad\w*|diagnostic\w*|tratamiento\w*|evaluacion\w*)\b/;
 /**
  * Who is the patient? Explicit "para mi hijo" wins; otherwise a possessive
  * kinship mention only counts when the message says that person has a need.
@@ -81,9 +81,15 @@ export function subjectIn(s:string):string|undefined {
  }
  return;
 }
-function visitAnswer(text:string):Advice['visit'] {
+export const explicitlyExternalVisit = (text:string) =>
+  /\b(?:otro centro|otro consultorio|otra clinica|fuera de senses|en otro lugar)\b/.test(normalize(text));
+export function visitAnswer(text:string):Advice['visit'] {
+ const literal=normalize(text);
+ // The caller must have asked about SENSES. Do not infer continuity from external care.
+ if (/[?¿]/.test(text) || explicitlyExternalVisit(literal)) return;
+ if (/^ya (?:te dije que )?(?:si )?(?:recibio|recibi|recibimos) (?:una\b|atencion\b|terapia\b|una sesion\b|el mes pasado\b)/.test(literal)) return 'returning';
  const s=compactAnswer(text);
- if(/^(?:(?:es|seria) )?(?:(?:mi|su|la) )?primera(?: vez| consulta| atencion)?$/.test(s)||/^(?:no|nunca|no nunca|jamas|todavia no|aun no|aun no he ido)$/.test(s))return 'new';
+ if(/^(?:(?:es|seria) )?(?:(?:mi|su|la) )?(?:primera|priemra)(?: vez| consulta| atencion)?$/.test(s)||/^(?:no|nunca|no nunca|jamas|todavia no|aun no|aun no he ido)$/.test(s))return 'new';
  if(/^(?:si|si ya|ya me atendi|ya recib[ií] atencion|ya fui|ya he ido|ya recibio atencion|si claro|claro|por supuesto|sip)$/.test(s))return 'returning';
 }
 async function recoverVisit(db:Db,id:string):Promise<Advice['visit']>{
@@ -101,6 +107,8 @@ async function recoverVisit(db:Db,id:string):Promise<Advice['visit']>{
  return answer;
 }
 export interface Advice {
+  externalCare?: boolean;
+  callbackTicketId?: string;
   visit?:'new'|'returning'; unsure?:boolean; askedVisit?:boolean; pendingQuery?:string; patientSubject?:string;
   audience?:string; age?:number; priceConcern?:'explicit'|'undecided'; consultedService?:string;
   juniorRequested?:boolean; specializationRequested?:boolean; returningTicketId?:string; declined?:boolean; understandingOfferId?:string; understoodOfferId?:string;
@@ -139,22 +147,41 @@ export async function saveAdvice(db:Db,id:string,state:Advice) {
  * interpreter is unavailable, a bare "si" would otherwise make the bot ask the
  * same question again.
  */
-export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice):Promise<Advice>{
+export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice,receivedAt?:number):Promise<Advice>{
  const canonical=await readConversationState(db,id);
- const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
- if(!previous)return state;
- const answer=compactAnswer(text);
+ const previous=await db.first<{id:string;content:string}>("SELECT id,content FROM messages WHERE conversation_id=? AND role='assistant' AND created_at<? ORDER BY created_at DESC,id DESC LIMIT 1",[id,receivedAt??Number.MAX_SAFE_INTEGER]);
+ const normalized=normalize(text);
  let changed=false;
- if(!state.patientSubject&&(canonical?.pending?.kind==='recipient'||asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
+ const external=explicitlyExternalVisit(text)&&
+   (/\b(?:atendi\w*|recibi\w*|evaluaron|terapia|consulta|sesion|fui|fue|vengo|era|referia)\b/.test(normalized)||!!previous&&asksVisit(previous.content));
+ const aboutContact=state.patientSubject&&state.patientSubject!=='self'&&
+   /\b(?:yo|me atendi|recibi|vengo de|fui)\b/.test(normalized)&&! /\b(?:fue|recibio|se atendio)\b/.test(normalized);
+ const correction=/\b(?:en realidad|me referia|no era|no fue|me equivoque)\b/.test(normalized);
+ if(external&&!aboutContact&&!isConcreteQuestion(text)){
+  state.externalCare=true;
+  if(/\b(?:no|nunca) (?:en )?senses\b/.test(normalized))state.visit='new';
+  else if(correction)delete state.visit;
+  changed=true;
+ }else if(correction&&/\ben senses\b/.test(normalized)&&/\b(?:atendi\w*|recibi\w*|fui|fue|era)\b/.test(normalized)&&!isConcreteQuestion(text)){
+  state.externalCare=false;state.visit='returning';changed=true;
+ }
+ if(!previous){if(changed)await saveAdvice(db,id,state);return state;}
+ const pending=canonical?.pending?.messageId===previous.id?canonical.pending:undefined;
+ const answer=compactAnswer(text);
+ if(!state.patientSubject&&(pending?.kind==='recipient'||asksRecipientQuestion(previous.content)||asksRecipientChoice(previous.content))){
   const kind=shortAnswerKind(text);
   const relative=answer.match(/\b(?:para )?mi (hijo|hija|ijo|hja|pareja|madre|padre|hermano|hermana)\b/)??answer.match(relativeAnswer);
   if(kind==='yes'&&!/\botra persona\b/.test(answer)){state.patientSubject='self';changed=true;}
   else if(kind==='no'||/\botra persona\b/.test(answer)){state.patientSubject='other';changed=true;}
   else if(relative){state.patientSubject=canonicalRelative(relative[1]);changed=true;}
  }
- if(!state.visit&&(canonical?.pending?.kind==='visit'||asksVisit(previous.content))){
+ if(!state.visit&&(pending?.kind==='visit'||asksVisit(previous.content))){
   const visit=visitAnswer(text);
   if(visit){state.visit=visit;changed=true;}
+ }
+ if(pending?.kind==='service_scope'&&pending.patientId===canonical?.patient.id&&
+   pending.offerId&&pending.offerId===state.understandingOfferId&&shortAnswerKind(text)==='yes'){
+  state.understoodOfferId=pending.offerId;changed=true;
  }
  if(changed)await saveAdvice(db,id,state);
  return state;
@@ -192,7 +219,22 @@ export async function recipientStep(db:Db,id:string,state:Advice):Promise<{quest
 /** Advance only a request for care or an answer to a pending commercial question. */
 export async function firstAttentionStep(db:Db,id:string,text:string,state:Advice,understanding?:ConversationUnderstanding):Promise<{question?:string;query?:string;reason:string}|null>{
  const s=normalize(text);
- if(state.visit==='returning'||state.declined)return null;
+ if(state.declined)return null;
+ if(state.visit==='returning'){
+  const canonical=await readConversationState(db,id);
+  if(canonical?.owner.kind==='team'||canonical?.proposal||/\b(?:paquete|pareja|familiar|evaluacion|lenguaje)\b/.test(s))return null;
+  if(!isConcreteQuestion(text)||/\b(?:precio|costo|tarifa|cuanto cuesta)\b/.test(s)){
+    if(/\b(?:retomar|continuar|atendi\w*|recibi\w*|sesion|consulta|precio|costo|tarifa|cuanto cuesta|cita)\b/.test(s)||understanding?.answeredField==='visit'||canonical?.pending?.kind==='visit')
+      return {query:'consulta o sesion regular',reason:'returning_consultation'};
+  }
+  return null;
+ }
+ if(state.externalCare&&/\b(?:no conozco|desconozco|no se como funcionan)\b.{0,35}\bpaquetes?\b/.test(s)){
+  return {question:'Puedo explicarte cuántas sesiones incluye cada paquete y para qué servicio aplica. Si prefieres orientación antes de elegir, también está la Consulta o sesión regular. ¿Qué servicio te interesa? 😊',reason:'external_package_guidance'};
+ }
+ if(/\b(?:no se|no tengo claro|no sabemos) que (?:tipo de )?(?:terapia|servicio|atencion)\b/.test(s)){
+  return {question:'Si todavía no sabes qué terapia necesitas, puedes empezar con una Consulta o sesión regular para conversar con un psicólogo y recibir orientación sobre los siguientes pasos. 😊',reason:'care_orientation'};
+ }
  if(understanding?.intent==='ambiguous')return null;
  const previous=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
  const acceptsAlternative=/^(?:si|si por favor|claro|muestrame)[.!\s]*$/.test(s)&&/\b(?:alternativas|opcion (?:economica|de menor precio))\b/.test(normalize(previous?.content??''));
@@ -243,7 +285,7 @@ export async function firstAttentionStep(db:Db,id:string,text:string,state:Advic
  if(!state.visit&&!state.unsure)return {question:visitQuestionFor(state),reason:'visit_missing'};
  return {query:state.pendingQuery,reason:'ready_for_quote'};
 }
-export const commercialGuidance=`Regla comercial prioritaria: Junior, Senior y Máster son categorías INTERNAS. Nunca menciones esos nombres al cliente ni describas la oferta inicial como de especialización media o intermedia, aunque aparezcan en documentos o mensajes anteriores. Primera oferta: Consulta o sesión regular, tarifa interna Senior. Solo si hay una objeción económica explícita o pide una opción más económica, consulta la tarifa Junior y preséntala como una consulta de menor precio, siempre que corresponda al paciente. Si solicita mayor especialización, consulta Máster y explica que puede atenderlo un profesional de mayor especialización; comunica únicamente el precio real del catálogo, sin asumir que es superior. No infieras presupuesto por el nombre, forma de escribir o datos personales. El resumen registra hechos comerciales, no etiquetas personales. El silencio no prueba rechazo por precio. Si dice que lo pensará, no presiones ni ofrezcas una tarifa menor; deja la puerta abierta a resolver dudas. Pregunta si el PACIENTE recibió atención antes; conocer la marca no equivale a ser continuador. Si es o fue cliente, deriva inmediatamente al call center mediante handoffHuman (si el estado ya contiene returningTicketId, la derivacion ya fue registrada y no debes repetir avisos); no cotices, negocies, apliques descuentos ni pidas aceptar una propuesta. El equipo decide sus promociones. Puedes seguir respondiendo información complementaria de cualquier servicio, sin negociar el caso de un continuador. Informar sobre un servicio distinto no obliga a recomendarlo ni a contratarlo. Para nuevos o indecisos, la recomendación inicial sigue siendo la consulta regular. Un paquete específicamente solicitado puede contratarse tras explicar y confirmar su alcance. Respeta las validaciones del catálogo y quoteService. No inventes precios, capacidades, disponibilidad ni descuentos.`;
+export const commercialGuidance=`Regla comercial prioritaria: Junior, Senior y Máster son categorías INTERNAS. Nunca menciones esos nombres al cliente ni describas la oferta inicial como de especialización media o intermedia, aunque aparezcan en documentos o mensajes anteriores. Primera oferta: Consulta o sesión regular, tarifa interna Senior. Solo si hay una objeción económica explícita o pide una opción más económica, consulta la tarifa Junior y preséntala como una consulta de menor precio, siempre que corresponda al paciente. Si solicita mayor especialización, consulta Máster y explica que puede atenderlo un profesional de mayor especialización; comunica únicamente el precio real del catálogo, sin asumir que es superior. No infieras presupuesto por el nombre, forma de escribir o datos personales. El resumen registra hechos comerciales, no etiquetas personales. El silencio no prueba rechazo por precio. Si dice que lo pensará, no presiones ni ofrezcas una tarifa menor; deja la puerta abierta a resolver dudas. Pregunta si el PACIENTE recibió atención antes; conocer la marca no equivale a ser continuador. Si declara atención previa en SENSES, reconoce al continuador aunque no haya historial en el chat. Informa y permite contratar Consulta o sesión regular con tarifa vigente; ofrece como alternativa una llamada personalizada con el psicólogo especializado del Call Center. No derives por ser continuador ni registres llamada sin solicitud explícita o elección contextual. Reutiliza datos confirmados y explica solo el dato necesario que falta. No inventes acceso a una historia clínica. Informar sobre un servicio distinto no obliga a recomendarlo ni a contratarlo. Para nuevos o indecisos, la recomendación inicial sigue siendo la consulta regular. Un paquete específicamente solicitado puede contratarse tras explicar y confirmar su alcance. Respeta las validaciones del catálogo y quoteService. No inventes precios, capacidades, disponibilidad ni descuentos.`;
 
 /** Evidence comes from actual customer messages, never a model-supplied profile. */
 export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice> {
@@ -254,7 +296,7 @@ export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice>
     for(const message of history){subject=subjectIn(normalize(message.content));if(subject)break;}
   }
   if(subject&&state.patientSubject&&subject!==state.patientSubject){
-    delete state.visit;delete state.age;delete state.audience;delete state.understoodOfferId;delete state.understandingOfferId;delete state.juniorRequested;delete state.specializationRequested;delete state.unsure;
+    delete state.visit;delete state.externalCare;delete state.callbackTicketId;delete state.age;delete state.audience;delete state.understoodOfferId;delete state.understandingOfferId;delete state.juniorRequested;delete state.specializationRequested;delete state.unsure;
   }
   if(subject)state.patientSubject=subject;
  const canonical=await readConversationState(db,id);
@@ -267,19 +309,20 @@ export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice>
   if(audience.age!==undefined)state.age=audience.age;
   if(state.age===undefined && /^\d{1,3}(?:\s+anos)?[.!]?$/.test(s) && /edad/.test((await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]))?.content??''))state.age=parseInt(s,10);
   if(/\b(primera (?:vez|consulta|atencion)|(?:soy|somos|es) nuev[oa]s?|nunca (?:he|ha|hemos) (?:ido|recibido|llevado)|no (?:he|ha|hemos) (?:ido|recibido|llevado)|no (?:soy|somos|es|era|he sido|ha sido) (?:un |una )?(?:paciente|cliente))\b/.test(s))state.visit='new';
-  else if(/\b(ya (?:he|ha|hemos) (?:recibido|llevado|tenido) (?:atencion|terapia|sesiones|consultas?|un paquete)|ya (?:he|ha|hemos) ido|ya (?:me|se) (?:atendio|atendieron)|(?:soy|es|somos|era|fui|fue|he sido|ha sido) (?:un |una )?(?:paciente|cliente)|ya (?:fui|fue|fuimos)|ya (?:recibi|recibio|lleve|llevo) (?:atencion|terapia|sesiones|un paquete))\b/.test(s))state.visit='returning';
-  if(/\b(no se|no estoy segur[oa]|no sabe|no tenemos claro|no tengo claro)\b/.test(s))state.unsure=true;
+  else if(!explicitlyExternalVisit(s)&&/\ben senses\b/.test(s)&&/\b(ya (?:he|ha|hemos) (?:recibido|llevado|tenido) (?:atencion|terapia|sesiones|consultas?|un paquete)|ya (?:he|ha|hemos) ido|(?:me atendi|se atendio|me atendieron|nos atendimos)|(?:soy|es|somos|era|fui|fue|he sido|ha sido) (?:un |una )?(?:paciente|cliente)|ya (?:fui|fue|fuimos)|ya (?:recibi|recibio|lleve|llevo) (?:atencion|terapia|sesiones|un paquete))\b/.test(s))state.visit='returning';
+  if(/^(?:mmm )?no se[.!]*$/.test(s)||/\b(?:no se|no sabe|no tenemos claro|no tengo claro) que (?:tipo de )?(?:terapia|servicio|atencion)\b/.test(s))state.unsure=true;
   if(explicitPriceConcern(text)){state.priceConcern='explicit';state.juniorRequested=true;state.specializationRequested=false;}
   else if(/\b(lo (?:voy a )?pensar[eé]?|lo pensare|ah ya gracias)\b/.test(s))state.priceConcern='undecided';
   if(/\b(junior)\b/.test(s) && !/\bno\b/.test(s))state.juniorRequested=true;
   if(/\b(mayor (?:grado de )?especializacion|mas especializad[oa]|mas experiencia|mas experto|mayor experiencia|master)\b/.test(s)&&!/\bno (?:quiero|necesito|busco)\b/.test(s)){state.specializationRequested=true;state.juniorRequested=false;}
   if(/\b(menor (?:precio|costo)|mas (?:barato|economico))\b/.test(s))state.specializationRequested=false;
-  if(/\b(no (?:quiero|deseo|me interesa)|no me (?:escribas|contactes)|no (?:me )?(?:envien|manden)|ya no|dejar de recibir)\b/.test(s))state.declined=true;
+  const commercialIntent=s.replace(/\bno (?:quiero|deseo) (?:una |la )?llamada\b/g,'');
+  if(/\b(no (?:quiero|deseo|me interesa)|no me (?:escribas|contactes)|no (?:me )?(?:envien|manden)|ya no|dejar de recibir)\b/.test(commercialIntent))state.declined=true;
   if(/\b(quiero continuar|si me interesa|si quiero contratar)\b/.test(s))state.declined=false;
   const previous=await db.first<{tool_calls:string|null}>("SELECT tool_calls FROM messages WHERE conversation_id=? AND role='assistant' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
   // A yes only answers a specific, server-generated question in the immediately preceding turn.
   let calls:Array<{toolName:string;status?:string;offerId?:string}>=[];try{calls=JSON.parse(previous?.tool_calls??'[]');}catch{}
-  if(state.understandingOfferId && calls.some(c=>c.status==='package_understanding_required') && /^(si|si lo conozco|si conozco el paquete|si entiendo|lo conozco|ya lo conozco|si deseo continuar)[.!\s]*$/.test(s.replace(/,/g,'')))state.understoodOfferId=state.understandingOfferId;
+  if(!canonical&&state.understandingOfferId && calls.some(c=>c.status==='package_understanding_required') && /^(si|si lo conozco|si conozco el paquete|si entiendo|lo conozco|ya lo conozco|si deseo continuar)[.!\s]*$/.test(s.replace(/,/g,'')))state.understoodOfferId=state.understandingOfferId;
   if(last)state.evidenceMessageId=last.id;
   await saveAdvice(db,id,state);
   return state;
@@ -306,7 +349,7 @@ export async function recommend(repo:CommerceRepo,id:string,query:string) {
   const state=await advice(repo.db,id);
   const latest=await repo.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
   const s=normalize(latest?.content??'');
-  const category=state.specializationRequested?'master':state.juniorRequested?'junior':'senior';
+  const category=state.visit==='returning'?'senior':state.specializationRequested?'master':state.juniorRequested?'junior':'senior';
   const namedService=/\b(evaluacion|paquete|terapia|pareja|familiar|informe|certificado|lenguaje|orientacion|psicopedagog|consulta|sesion regular)\b/.test(normalize(query));
   const informationOnly=/\b(otros|que servicios|cuales servicios|muestrame|catalogo|lista|informacion|en que consiste|que incluye|cuantas|ofrecen|tienen)\b/.test(s);
   // Information is unrestricted. Only generic guidance redirects to the first consultation.
@@ -323,11 +366,9 @@ export async function recommend(repo:CommerceRepo,id:string,query:string) {
 
 export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promise<{error:string;message:string}|null> {
   const state=await advice(repo.db,id);
-  if(state.visit==='returning'){
-    const {handoffReturning,returningMessage}=await import('./returning');
-    return {error:'returning_handoff_required',message:(await handoffReturning(repo.env,id))??returningMessage};
-  }
-  if(/\b(pareja|familiar)\b/.test(normalize(offer.name))){
+  if(state.visit==='returning'&&(!regular(offer)||normalize(offer.category)!=='senior'))
+    return {error:'continuation_regular_only',message:'Para retomar por aquí puedo preparar una propuesta de Consulta o sesión regular. También puedes solicitar orientación personalizada del Call Center.'};
+  if(!/\bpaquete\b/.test(normalize(offer.name))&&/\b(pareja|familiar)\b/.test(normalize(offer.name))){
     const last=await repo.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
     const request=normalize(last?.content??'');
     if(state.understoodOfferId===offer.id)return null;
@@ -337,7 +378,7 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
     return {error:'participants_clarification_required',message:'Claro 💙. ¿Buscas una sesión para ti, para conversar sobre lo que estás viviendo con tu pareja, o desean asistir los dos?'};
   }
   const tier=normalize(offer.category);
-  const allowed=state.specializationRequested?'master':state.juniorRequested?'junior':'senior';
+  const allowed=state.visit==='returning'?'senior':state.specializationRequested?'master':state.juniorRequested?'junior':'senior';
   if(['senior','junior','master'].includes(tier)&&tier!==allowed)return {error:'first_consultation_required',message:'Revisemos primero la Consulta o sesión regular. Si buscas otro servicio, puedo mostrarte las opciones del catálogo.'};
   if(regular(offer)) {
     if(normalize(offer.category)==='senior'){
@@ -353,8 +394,9 @@ export async function quoteAdvice(repo:CommerceRepo,id:string,offer:Offer):Promi
   const last=await repo.db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[id]);
   const request=normalize(last?.content??'');
   const requested=/\b(paquete|6 sesiones|8 sesiones|evaluacion psicologica)\b/.test(request);
-  if(requested&&!/\b(no|nunca)\b/.test(request)&&/\b(conozco|conocemos|se (?:de que trata|en que consiste))\b/.test(request)){
-    state.understoodOfferId=offer.id;state.unsure=false;await saveAdvice(repo.db,id,state);return null;
+  if(!regular(offer)&&/\bpaquete\b/.test(normalize(offer.name))){
+    state.understandingOfferId=offer.id;await saveAdvice(repo.db,id,state);
+    return {error:'package_understanding_required',message:`${offer.name}\n${publicDescription(offer.description,offer.category)}${offer.sessions?`\nIncluye ${offer.sessions} sesiones.`:''}\n¿Conoces en qué consiste este paquete y deseas que prepare la propuesta? Si necesitas orientación para elegir, podemos revisar la Consulta o sesión regular.`};
   }
   if(!requested&&state.understandingOfferId!==offer.id){
     state.pendingQuery='consulta sesion regular senior';state.askedVisit=!state.visit;await saveAdvice(repo.db,id,state);

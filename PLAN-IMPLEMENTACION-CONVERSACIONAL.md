@@ -143,6 +143,63 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 **Fecha de validación:** __________ **Observaciones:** Implementación y pruebas documentadas en el [reporte de Fase 5.1](./docs/fase-5-1-reporte.md). Desplegada el 10 de diciembre de 2026 con versión `2f5d3c8e-934f-42f7-9493-75f81586a199`; `/health` responde `ok`. Pendiente la validación del usuario.
 
+## Fase 5.2 — Segunda implementación por subfases
+
+**Base:** rama nueva desde `main` en `3db4f3f`. El primer intento se conserva en su worktree como referencia; no se incorpora íntegramente. No se modifica producción como parte de estas tareas.
+
+### 5.2.A — Recuperar el comportamiento existente
+
+- [X] Reproducir de forma anonimizada los dos incidentes con estado y mensajes aislados: saludo agrupado, reconocimiento del hijo, respuesta contextual sobre atención previa, aceptación repetida y pregunta de horarios.
+- [X] Corregir las rutas identificadas de desincronización entre mensaje recibido y contexto de aceptación. No utilizar una respuesta del asistente posterior a la recepción como evidencia del consentimiento.
+- [X] Corregir saludos agrupados y variantes; conservar la bienvenida y emojis existentes sin reiniciar conversaciones.
+- [X] Reconocer al paciente por referencias explícitas como «mi hijo se porta mal»; conservar el sujeto a través de interrupciones y respuestas cortas.
+- [X] Interpretar la atención previa en el contexto de la pregunta sobre SENSES, sin repetirla ante una respuesta suficiente. La clasificación completa de atención externa queda para 5.2.B.
+- [X] Evitar cierres de pago tras agradecimientos o preguntas informativas y retirar la instrucción de repetir una frase ante un bloqueo.
+- [X] Ejecutar regresiones de fases 2–5.1 y documentar resultados y limitaciones. No marcar como validada sin revisión del usuario.
+
+**Hallazgo confirmado en la reproducción:** el punto decimal de «S/ 90.00» cortaba la pregunta de confirmación. El «sí» explícito ahora se vincula al turno y a la propuesta antes de pasar por las verificaciones habituales de pago. La ruta de respuestas preparadas después de la recepción también se corrigió, sin atribuirle por sí sola el incidente de producción.
+
+**Verificación:** TypeScript sin errores; 109 pruebas de referencia y dos reproducciones específicas en ejecuciones separadas. Las pruebas de orquestación usaron D1 aislado, con interpretación y salida simuladas. La instalación independiente congelada no terminó; se usaron las dependencias locales ya disponibles, con Vitest 4.1.7 y Miniflare 4.20260526.0. No se probó contra producción, no se cambió el modelo y no se desplegó.
+
+**Despliegue 5.2.A para pruebas del usuario:** Worker `wa-sensespsicologos`, versión `2e8f07a6-c14d-4c77-8770-cd9637e44179`. Empaquetado previo correcto con Wrangler 4.95.0 y `/health` respondió HTTP 200 `ok` tras publicar. Versión inmediatamente anterior: `2f78a7ef-c1ba-4bb1-8d27-1058d22c14a2`. Se conservaron las variables remotas; no se ejecutaron migraciones ni se integró a main. Pendiente validación funcional del usuario.
+
+### 5.2.B — Atención externa y servicios específicos
+
+- [X] Separar atención externa y previa en SENSES por paciente, con correcciones y compatibilidad de conversaciones en curso.
+- [X] Responder servicios conocidos con catálogo vigente; ofrecer paquetes Senior compatibles sin revelar categorías internas, inventar precios ni imponer consulta regular.
+- [X] Ofrecer consulta regular para orientación cuando no conozca la terapia o necesite orientación sobre paquetes. Distinguir información, comprensión, propuesta y aceptación.
+- [X] Verificar escenarios multiturno y fallos de catálogo, cambio de paciente y preservación de preguntas concretas.
+
+**Ajuste adicional de 5.2.A:** una prueba del usuario reveló «hola / buenos tardes». El saludo agrupado admite ahora esa variante, conserva la bienvenida original y se resuelve antes del intérprete. Las conversaciones con respuesta previa no reciben una nueva bienvenida.
+
+**Alcance de 5.2.B:** el historial externo es un dato declarativo, no equivale a continuidad en SENSES ni acredita compatibilidad clínica. Cambiar de paciente invalida el catálogo anterior. Informar no crea propuesta; aceptar que se prepare una propuesta de paquete no autoriza pago. La ruta de continuadores de SENSES y la llamada opcional siguen en 5.2.C.
+
+**Despliegue para pruebas:** Worker `wa-sensespsicologos`, versión `7a9a0927-e9c4-4f9f-908c-72d87670f5a8` (5.2.B y ajuste del saludo agrupado). Empaquetado previo correcto y `/health` verificado con HTTP 200 `ok`. Versión anterior: `2e8f07a6-c14d-4c77-8770-cd9637e44179`. Sin migraciones ni integración a `main`. Pendiente validación funcional del usuario.
+
+**Verificación local:** TypeScript sin errores. Pasaron 82 pruebas de referencia en la primera pasada, 24 de regresión tras adelantar la bienvenida, y los 3 recorridos de 5.2.B tras añadir el filtro de modalidad. Los conteos se solapan. Se usó D1 aislado, sin enviar mensajes productivos. Pendiente validación del usuario.
+
+### 5.2.C — Continuadores y derivación humana
+
+- [X] Reconocer continuadores aunque no haya historial en el bot; ofrecer la Consulta o sesión regular con tarifa Senior vigente y permitir contratar con controles existentes.
+- [X] Ofrecer llamada opcional con psicólogo especializado del Call Center; registrar solo ante solicitud explícita o aceptación contextual. Aclarar un «sí» ambiguo entre sesión y llamada.
+- [X] Solicitar solo datos necesarios no disponibles, explicar el motivo y reutilizar datos confirmados. No inventar acceso a historia clínica.
+- [X] Evitar tickets duplicados, afirmaciones falsas de entrega y respuestas que compitan con el equipo que tomó la conversación.
+
+**Compatibilidad:** los tickets de continuidad pendientes, incluidos los del flujo anterior, ya no bloquean por sí solos una sesión. Si el equipo tomó el caso, el bot se mantiene en silencio en el flujo ordinario. Se mantuvieron las validaciones de propuesta y pago, sin cambios de esquema ni de tarifas. La notificación se deduplica por ticket; el mensaje al paciente confirma el registro, no la entrega de la notificación ni el horario de la llamada.
+
+**Verificación local:** TypeScript sin errores, 74 pruebas de la suite seleccionada y 3 recorridos de continuidad reejecutados tras el ajuste final (conteos solapados). Se usó D1 aislado y salida capturada. Sin despliegue, sin envío por canales productivos y pendiente de validación del usuario.
+
+### 5.2.D — Verificación y entrega
+
+- [X] Ejecutar `pnpm typecheck` y las suites relevantes con dependencias fijadas por el lockfile; documentar íntegramente cualquier limitación de Miniflare.
+- [X] Cubrir los cinco escenarios de negocio y los dos incidentes, incluidos precios ausentes/vencidos, reintentos, paciente distinto, interrupciones y consentimiento.
+- [X] Preparar reporte con ejemplos, resultados y pendientes; distinguir implementación, pruebas, validación y despliegue.
+- [X] El usuario revisó el recorrido y **validó la Fase 5.2**.
+
+**Fecha de validación:** 11 de diciembre de 2026. **Observaciones:** El usuario aprobó la Fase 5.2 tras revisar el [reporte](./docs/fase-5-2-reporte.md) y las transcripciones, y autorizó continuar con la Fase 6. No se desplegó 5.2.C ni se integró a `main`; ambas acciones siguen pendientes de autorización.
+
+**Verificación 5.2.D:** `pnpm install --frozen-lockfile` completó en este worktree (6m 41s; Vitest 4.1.7, Miniflare 4.20260526.0, Wrangler 4.95.0). `pnpm typecheck` exit 0. Suites 5.2 + replay + continuidad + eval: 39/39 en 6 archivos. Nueva suite de recorridos `test/eval/phase-5-2-d.test.ts`: 4/4, con transcripciones en `docs/fase-5-2-transcripciones.json`. La suite completa terminó: 858 pruebas, 799 aprobadas, 58 fallidas y 1 omitida. La misma suite en `main` en `3db4f3f` da 846 pruebas, 787 aprobadas y las mismas 58 fallidas en los mismos 23 archivos; la diferencia son las 12 pruebas nuevas de 5.2, por lo que no hay regresiones (detalle en el reporte). Modelo e intérprete simulados; sin canales productivos. Reporte en el [reporte de Fase 5.2](./docs/fase-5-2-reporte.md). Producción verificada en `446e810e-c1ee-4d7d-92f2-858b296a1c11` (no proviene de este worktree). No se desplegó 5.2.C ni se integró a `main`. Pendiente la validación del usuario.
+
 ## Fase 6 — Evaluaciones y observabilidad de producción
 
 **Prioridad: necesaria. Objetivo: detectar regresiones y explicar cada respuesta sin depender de suposiciones.**

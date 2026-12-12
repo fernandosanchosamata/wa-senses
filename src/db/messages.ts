@@ -76,9 +76,9 @@ export class MessagesRepo {
       `SELECT * FROM (
          SELECT * FROM messages
          WHERE conversation_id = ?
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, id DESC
          LIMIT ?
-       ) ORDER BY created_at ASC`,
+       ) ORDER BY created_at ASC, id ASC`,
       [conversationId, n],
     );
     return rows;

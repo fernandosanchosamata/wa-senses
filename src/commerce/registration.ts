@@ -282,7 +282,10 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
   contact:`¿Podemos contactarte por este mismo WhatsApp${validPhone(metadata.senderPhone)?` (${validPhone(metadata.senderPhone)})`:''} para coordinar la cita? 😊`,
   otherContact:'¿Qué número prefieres que utilicemos? Incluye el código de país, por favor.',
  };
- return state.pending?questions[state.pending]:undefined;
+ if(!state.pending)return;
+ return canonical?.recommendation.visit==='returning'
+  ? 'Para coordinar tu sesión, necesito confirmar un dato que aún no tengo disponible por aquí. '+questions[state.pending]
+  : questions[state.pending];
 }
 async function save(db:Db,conversationId:string,state:Registration,revision?:number,messageId?:string){
  if(await readConversationState(db,conversationId)){
