@@ -1,0 +1,292 @@
+# Fase 6 — Evaluaciones y observabilidad de producción
+
+**Fecha:** 11 de diciembre de 2026.
+**Estado:** propuesta de trabajo. **Nada implementado.** No modifica reglas comerciales, prompts, catálogo ni datos.
+**Base:** `main` en `3db4f3f` (la Fase 5.2 aún no está integrada).
+**Relación con el plan:** desarrolla las tareas de la Fase 6 de [PLAN-IMPLEMENTACION-CONVERSACIONAL.md](./PLAN-IMPLEMENTACION-CONVERSACIONAL.md).
+
+## Objetivo
+
+Poder responder, con datos y sin suposiciones:
+
+1. **¿Por qué se produjo esta respuesta?** Reconstruir un turno completo: mensaje, interpretación, hechos aceptados o rechazados, acción permitida o bloqueada, herramienta usada, estado antes/después, respuesta y entrega.
+2. **¿Mejoró o empeoró?** Comparar prompt, modelo o política con la misma batería de escenarios y las mismas métricas.
+
+La Fase 6 **no cambia el comportamiento del bot**: construye el sistema que lo mide.
+
+## Fuera de alcance
+
+| Tema | Fase |
+|---|---|
+| Entrega fiable, reintentos, deduplicación, bandeja de salida | 7 |
+| Retención coherente de mensajes, metadata y memoria | 8 |
+| Alertas automáticas y SLA | 9 |
+| Memoria vectorial clínica, cambios de infraestructura | No propuesto |
+
+## Principios
+
+- **Determinista para dinero y consentimiento.** Estados, importes, propuestas, pagos, tickets y aceptaciones se validan con aserciones, nunca con un juez LLM.
+- **Juez y humano para lenguaje.** Claridad, empatía y tono se evalúan con rúbrica; el fallo humano manda.
+- **Nada de conversaciones productivas.** Escenarios anonimizados y datos de prueba aislados.
+- **No cambiar expectativas para aprobar.** Un fallo se documenta; no se ajusta la prueba.
+- **Trazabilidad sin datos sensibles.** Sin teléfonos, nombres completos, referencias de pago ni credenciales.
+- **Aditivo y reversible.** Esquema nuevo, escritura best-effort, interruptor para desactivar.
+
+## Punto de partida real
+
+| Pieza | Estado |
+|---|---|
+| `pnpm eval` → `scripts/eval-bot-live.ts` | 20 escenarios de **un turno** con rúbrica; juez Sonnet; umbral 0.85; **recupera la respuesta con `getUpdates` de Telegram**; corre contra el bot desplegado; sin aislamiento por escenario |
+| `test/fixtures/eval-scenarios.json` | Fuente de los 20 escenarios genéricos (es/en/pt) |
+| Replays SENSES (`test/eval/senses-replay.test.ts`, `senses-continuity.test.ts`, `phase-5-2-*.test.ts`) | Multiturno, orquestación real, D1 local aislado, salida capturada, **modelo e intérprete simulados** |
+| `messages` | `model_used`, tokens de entrada/salida/caché, `tool_calls` por mensaje |
+| `commercial_events` | Traza de decisiones comerciales de cotizaciones (tipo, motivo, estados, actor) |
+| `console.log` | `[conversationUnderstanding]`, `[commercialSequence]`, `[markPresented]`: útiles, pero efímeros y no correlacionables |
+| Panel `/admin` | Resumen, conversaciones, costos y consumo por herramienta |
+| Suite del repo | **Base roja**: 58 fallos preexistentes en 23 archivos, idénticos en `main` (ver [reporte 5.2](./fase-5-2-reporte.md)) |
+
+## Arquitectura propuesta
+
+### 1. `turnId` y traza por turno
+
+- Generar un `turnId` (`crypto.randomUUID()`) al inicio de `processBuffer()` en `src/agent.ts`.
+- Propagar el identificador a: interpretación, política, catálogo, cotización, registro, respuesta y entrega.
+- Persistir la traza en una tabla **nueva y aditiva**:
+
+```sql
+CREATE TABLE IF NOT EXISTS turn_traces (
+  turn_id          TEXT PRIMARY KEY,
+  conversation_id  TEXT NOT NULL,
+  message_id       TEXT,
+  episode_id       TEXT,
+  channel          TEXT,
+  revision_before  INTEGER,
+  revision_after   INTEGER,
+  status           TEXT NOT NULL,   -- completed | blocked | failed
+  outcome          TEXT,            -- reply | quote | payment | handoff | silent | error
+  started_at       INTEGER NOT NULL,
+  duration_ms      INTEGER,
+  model_interpret  TEXT,
+  model_generate   TEXT,
+  tokens_in        INTEGER,
+  tokens_out       INTEGER,
+  tokens_cached    INTEGER,
+  error            TEXT,
+  trace            TEXT NOT NULL    -- JSON redactado por etapas
+);
+CREATE INDEX IF NOT EXISTS idx_turn_traces_conv ON turn_traces(conversation_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_turn_traces_start ON turn_traces(started_at);
+```
+
+Forma del `trace` (ejemplo, no contrato definitivo):
+
+```json
+{
+  "ingest": { "channel": "whatsapp", "textLength": 48, "attachments": 0 },
+  "interpret": {
+    "model": "…", "durationMs": 820, "tokens": { "in": 900, "out": 120 },
+    "intent": "care_request", "answeredField": "visit", "confidence": "high",
+    "factsAccepted": ["patientSubject"],
+    "factsRejected": [{ "field": "priceConcern", "reason": "literal_text_not_explicit" }]
+  },
+  "policy": {
+    "plan": "quote", "reason": "first_attention", "allowed": true,
+    "blocked": [{ "action": "request_payment", "reason": "explicit_acceptance_required" }]
+  },
+  "catalog": { "query": "terapia individual", "offers": ["package-senior"], "status": "ok" },
+  "quote": { "quoteId": "…", "offerId": "consulta-senior", "offerVersion": 1730000000000, "priceMinor": 9000, "status": "presented" },
+  "registration": { "pending": "patientSurname", "reused": ["patientGivenName"] },
+  "reply": { "route": "fixed", "chars": 312, "chunks": 1 },
+  "delivery": { "status": "queued" },
+  "redaction": { "policy": "v1", "fieldsRemoved": ["phone", "names", "paymentReference"] }
+}
+```
+
+Reglas de implementación:
+
+- La escritura de la traza **nunca puede romper el turno** (`try/catch` y registro de error).
+- `waitUntil` o escritura al final del turno para no sumar latencia al cliente.
+- Retención inicial: **30 días** (decidido; se formaliza en Fase 8).
+- Interruptor `turn_trace_enabled` con muestreo (`1.0` al inicio).
+- Redacción centralizada y testeada: teléfonos, correos, nombres propios, referencias de pago, tokens/keys.
+
+### 2. Puntos de instrumentación
+
+| Etapa | Archivo | Qué registra |
+|---|---|---|
+| Ingesta | `src/agent.ts` | canal, tipo de mensaje, adjuntos, pausa/guardia |
+| Interpretación | `src/commerce/understanding.ts` | modelo, latencia, tokens, intención, hechos aceptados y **rechazados con motivo** |
+| Política | `src/commerce/conversation-policy.ts`, `acceptance.ts` | plan, motivo, permitido/bloqueado |
+| Catálogo | `src/tools/catalogQuery.ts`, `catalog-context.ts` | consulta, ofertas, versión, estado (ok/ausente/vencido) |
+| Cotización | `src/commerce/repo.ts` | quoteId, oferta y versión, importes, `commercial_events` |
+| Registro | `src/commerce/registration.ts` | campo pendiente, datos reutilizados |
+| Continuidad | `src/commerce/returning.ts` | elección sesión/llamada, teléfono, ticket |
+| Respuesta | `src/agent.ts` | ruta (fija/modelo), model, tokens, latencia, longitud |
+| Entrega | `src/replies/sender.ts` | `queued` en Fase 6; enviado/fallido/incierto en Fase 7 |
+
+### 3. Métricas
+
+Definiciones operativas (las consultas se cierran junto con la tabla):
+
+| Métrica | Definición | Fuente |
+|---|---|---|
+| M1 Repetición de pregunta | Mismo `pending.kind` preguntado dos turnos seguidos sin cambio de estado | `turn_traces` |
+| M2 Duda sin responder | Turno informativo sin fuente usada o cuya respuesta no aborda la pregunta (determinista + muestra con juez) | traza + juez |
+| M3 Alternativa económica indebida | Cotización de menor precio presentada sin `priceConcern` explícito aceptado | traza + `commercial_events` |
+| M4 Errores de aceptación | Pagos bloqueados por motivo (sin aceptación explícita, propuesta vencida, otra propuesta) y pagos creados sin propuesta vigente (debe ser 0) | traza + `commercial_payments` |
+| M5 Duplicados | 2+ cotizaciones de la misma oferta sin cambio de tarifa; 2+ tickets abiertos; 2+ pagos por propuesta | tablas comerciales |
+| M6 Recuperación | Tras un bloqueo, el siguiente turno avanza o explica qué falta | `turn_traces` |
+| M7 Latencia | p50/p95 por etapa y por ruta (fija vs modelo) | traza |
+| M8 Costo | Tokens y costo por turno, conversación y día; rutas fijas que evitaron una llamada | `messages`, `pricing.ts`, traza |
+| M9 Entrega | `queued`/enviado/fallido/incierto | Fase 7 |
+
+Regla de lectura: **menos derivaciones no equivale a mejor calidad**. Se reportan junto con repeticiones, dudas sin responder y aceptaciones fallidas.
+
+### 4. Runner de escenarios
+
+Dos modos, con propósitos distintos:
+
+**A. En proceso (principal, apto para CI).**
+- Igual que el harness actual de SENSES: `SupportAgent.processBuffer()` real, D1 Miniflare aislado, adaptador de salida capturado en memoria.
+- **Modelo real** para interpretación y generación, con claves de un entorno de pruebas y tope de gasto.
+- Identidad, catálogo y estado únicos por escenario; base recreada por escenario.
+- Sin canales productivos.
+
+**B. Live: contra el bot desplegado en un entorno de pruebas.**
+- Objetivo: comprobar la **capa de despliegue**, no la lógica otra vez. Lo que puede fallar aquí y no en proceso: secrets y variables mal puestas, ajustes guardados en D1 (prompt manual, catálogo y tarifas reales), parseo del payload del canal, proveedor/modelo real, cold start, latencia real, límites del proveedor y cron/DO.
+- **Nunca contra producción.** Se usa un Worker de *staging* (`wrangler.toml` con entorno propio, base D1 propia y número/chat de prueba). Si no hay staging, se usa un chat de prueba autorizado y se borra la conversación al final.
+- Se **elimina `getUpdates`**: la respuesta se captura por un endpoint de pruebas autenticado, por la bandeja de salida (Fase 7) o por un canal de prueba propio. El runner actual envía un update falso a `/webhooks/telegram` y luego lee `getUpdates`, que solo devuelve mensajes **entrantes** al bot; no sirve para leer sus respuestas.
+- Un chat/identidad de prueba por escenario, sin asesor real de guardia, sin notificaciones al dueño y sin tickets reales.
+- Aserciones deterministas sobre la base de staging (cotización, pago, ticket) y juez solo para redacción.
+- Limpieza posterior y manifiesto de versión igual que en modo A.
+
+Qué demuestra el modo live: que **lo que se probó es lo que se desplegó**. Qué no demuestra: calidad conversacional general ni entrega real (Fase 7).
+
+Escenarios iniciales:
+
+- E1–E20 de la Fase 5.2 (atención externa, terapia conocida, pregunta específica, solicitud humana, continuador).
+- Incidente 1: 12 turnos anonimizados.
+- Incidente 2: conversación del 10 de diciembre (hijo y precio).
+- Negativos: «no me parece caro», «lo pensaré», silencio, «sí» a información/destinatario/teléfono, «¿hay algo más económico?».
+
+Cada escenario declara:
+
+1. `asserts` deterministas: estado, herramientas, consentimiento, importes, repeticiones, tickets, pagos.
+2. `rubric` opcional para el juez: claridad, empatía, no prometer disponibilidad.
+3. `repeats` cuando dependa del modelo.
+
+Umbrales propuestos (a confirmar):
+
+| Tipo | Umbral |
+|---|---|
+| Consentimiento, pagos, importes, duplicados | **100 %** determinista; un fallo bloquea |
+| Interpretación (intención/hechos) | ≥ 95 % en 3 repeticiones |
+| Claridad/empatía (juez) | ≥ 85 %; revisión humana de los fallos |
+| Latencia p95 de turno | Sin regresión > 20 % frente a la línea base |
+
+Costo estimado (con las tarifas de `src/pricing.ts`, sin contar caché):
+
+| Pieza | Modelo | Tokens aprox. | Costo |
+|---|---|---|---|
+| Interpretación | `gpt-4.1-mini` | 1.5k in / 200 out | ~USD 0.0009 por turno |
+| Generación | `gpt-4.1-mini` | 2.5k in / 250 out | ~USD 0.0014 por turno |
+| Juez | `claude-haiku-4-5` | 1.2k in / 120 out | ~USD 0.0014 por escenario |
+| Juez | `claude-sonnet-4-5` | 1.2k in / 120 out | ~USD 0.0054 por escenario |
+
+Una corrida típica (20 escenarios de un turno + 2 replays de 12 turnos) sale en **USD 0.10–0.15 con juez Haiku** y **USD 0.20–0.25 con Sonnet**. Con tope de USD 1 semanal entran 4 corridas con Haiku sin problema; Sonnet queda para la revisión mensual. Son estimaciones: el uso real puede variar hasta el doble según longitud de prompts y respuestas.
+
+### 5. Versionado y CI
+
+Cada corrida guarda un manifiesto:
+
+- commit (`git sha`), hash del prompt de sistema, versión de política, modelo de interpretación, modelo de generación, hash del catálogo usado y hash de los fixtures.
+
+Jobs:
+
+| Job | Cuándo | Red | Contenido |
+|---|---|---|---|
+| `test` | Cada cambio | No | Suite existente |
+| `eval:critical` | Cada PR | No | Escenarios deterministas de SENSES + controles de consentimiento/precio |
+| `eval:live` | Antes de cada cambio de prompt/modelo/catálogo y en la frecuencia que se elija | Sí (modelo real) | Entorno de pruebas desplegado + modelo real + juez, con tope de gasto |
+
+Reglas:
+
+- `eval:critical` debe estar en verde para integrar.
+- **`eval:critical` no gasta:** corre sin red, con modelo e intérprete simulados. El único job que consume tokens es `eval:live`, y por eso es el único con tope.
+- `eval:live` publica comparación contra la corrida anterior; un cambio de prompt/modelo requiere revisión humana del diff de resultados.
+- No se incluyen en el gate los 23 archivos con fallos preexistentes; se arreglan aparte.
+- **Tope duro de gasto:** el runner lleva un contador acumulado de costo con `pricing.ts`; si llega al tope por corrida o al tope semanal, **aborta** e informa resultados parciales. Valores iniciales: **USD 0.25 por corrida** y **USD 1 por semana** (ventana móvil de 7 días). Sin tope configurado, el job no corre.
+- **Juez económico por defecto:** Haiku (`claude-haiku-4-5`) para el chequeo semanal; Sonnet solo en una revisión mensual o ante un cambio de prompt. El juez es el rubro más caro de una corrida.
+- Cada corrida registra su costo real (tabla `eval_runs` o archivo local si se ejecuta por CLI) y lo compara con la anterior; si una corrida se acerca al 80 % del tope, avisa antes de la siguiente.
+
+### 6. Entregables por etapa
+
+**Etapa 1 — Trazas (base para todo).**
+- [ ] `turnId` propagado y tabla `turn_traces` aditiva.
+- [ ] Instrumentación de interpretación, política, catálogo, cotización, respuesta.
+- [ ] Redacción centralizada + pruebas de que no aparecen teléfonos, nombres, referencias ni claves.
+- [ ] Escritura best-effort y desactivable.
+- **Criterio:** reconstruir el incidente original turno por turno solo con la traza.
+
+**Etapa 2 — Métricas.**
+- [ ] Consultas SQL de M1–M8.
+- [ ] Métricas de **producción** (tráfico real) en el panel, reutilizando la página de Costos.
+- [ ] Resultados de **eval** por consola y en un JSON versionado; no van al panel.
+- [ ] Línea base con datos de prueba.
+- **Criterio:** las métricas detectan repeticiones y alternativas indebidas en un escenario sembrado.
+
+**Etapa 3 — Runner y escenarios.**
+- [ ] Modo en proceso con modelo real y D1 aislado.
+- [ ] Eliminar `getUpdates` del modo desplegado.
+- [ ] Escenarios SENSES con asserts deterministas y rúbricas.
+- [ ] Informe por corrida en JSON + resumen legible.
+- **Criterio:** misma batería corre con dos prompts/modelos y produce comparación.
+
+**Etapa 4 — CI y versionado.**
+- [ ] Manifiesto de versión por corrida.
+- [ ] Job `eval:critical` en cada PR y `eval:live` programado.
+- [ ] Plantilla de PR con tabla comparativa.
+- **Criterio:** un cambio de prompt se acepta o rechaza con evidencia reproducible.
+
+## Riesgos y mitigaciones
+
+| Riesgo | Mitigación |
+|---|---|
+| Costo y latencia de trazar todo | Escritura al final, best-effort, muestreo configurable |
+| Datos sensibles en trazas | Redacción centralizada y pruebas específicas; retención definida en Fase 8 |
+| Juez LLM decidiendo sobre dinero | Prohibido por diseño: dinero solo con asertos |
+| No determinismo del modelo | Temperatura 0, 3 repeticiones, umbrales; nunca una sola corrida |
+| Base de tests roja | Gate acotado a `eval:critical`; deuda separada |
+| `getUpdates` pierde mensajes | Captura directa; el modo desplegado queda solo como humo |
+| Romper producción | Esquema aditivo, interruptor, sin cambios de reglas comerciales |
+
+## Criterios de aceptación de la fase
+
+- [ ] Es posible reconstruir por qué se produjo cada respuesta del escenario original.
+- [ ] Los casos críticos pasan sin depender de un promedio que oculte fallos de consentimiento o precios.
+- [ ] Los cambios de prompt/modelo pueden compararse con la misma batería.
+- [ ] El usuario revisó el reporte de evaluación y **validó la fase**.
+
+## Decisiones del usuario
+
+**Tomadas:**
+
+1. **Trazas:** tabla D1 nueva (`turn_traces`), aditiva.
+2. **Retención:** 30 días al inicio.
+3. **Presupuesto:** bajo, con **tope duro**: **USD 0.25 por corrida** y **USD 1 por semana** (ventana móvil de 7 días). Al llegar al tope, la corrida aborta.
+4. **Comparación de modelos:** **una sola alternativa**. Candidata natural: el *fallback* ya configurado (`LLM_FALLBACK_MODEL = openai/gpt-5.4-mini`) frente al modelo actual (`openai/gpt-4.1-mini`).
+5. **Frecuencia live:** **semanal**, más una corrida antes de cada cambio de prompt/modelo/catálogo.
+6. **Dónde se ven los resultados:** los eval son herramienta de desarrollo → **consola y JSON versionado**. El panel queda para métricas de **producción** (tráfico real, costos, conversaciones), no para corridas de eval.
+
+No quedan decisiones abiertas.
+
+## Estimación preliminar
+
+| Etapa | Esfuerzo |
+|---|---|
+| 1. Trazas | 1–2 días |
+| 2. Métricas | 1 día |
+| 3. Runner + escenarios | 2–3 días |
+| 4. CI + versionado | 1 día |
+
+Son estimaciones de trabajo técnico, no compromisos de fecha. No incluyen la corrección de la base roja del repo.
