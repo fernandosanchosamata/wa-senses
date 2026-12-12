@@ -121,6 +121,10 @@ export interface Env {
   // Set via `wrangler secret put KB_REINDEX_TOKEN`.
   KB_REINDEX_TOKEN: string;
 
+  // Traza por turno (Fase 6). "off"/"0" la desactiva; el muestreo va de 0 a 1.
+  TURN_TRACE?: string;
+  TURN_TRACE_SAMPLE?: string;
+
   // Control plane (hosted): glue para que un plano de control externo lea este
   // bot self-hosted vía los endpoints /api/*. Ambos opcionales; sin el token,
   // /api/* queda cerrado (fail-closed).

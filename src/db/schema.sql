@@ -336,3 +336,28 @@ CREATE TABLE IF NOT EXISTS notification_jobs (
   FOREIGN KEY (event_id) REFERENCES notification_events(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_notification_jobs_status ON notification_jobs(status,updated_at);
+
+-- Fase 6: traza estructurada por turno. Solo metadatos (intenciones, campos,
+-- motivos, ids, importes), nunca el texto del cliente. Retencion de 30 dias
+-- (la purga se define en la Fase 8 junto con el resto).
+CREATE TABLE IF NOT EXISTS turn_traces (
+  turn_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  message_id TEXT,
+  channel TEXT,
+  status TEXT NOT NULL,
+  outcome TEXT,
+  started_at INTEGER NOT NULL,
+  duration_ms INTEGER,
+  revision_before INTEGER,
+  revision_after INTEGER,
+  model_interpret TEXT,
+  model_generate TEXT,
+  tokens_in INTEGER,
+  tokens_out INTEGER,
+  tokens_cached INTEGER,
+  error TEXT,
+  trace TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_turn_traces_conv ON turn_traces(conversation_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_turn_traces_start ON turn_traces(started_at);

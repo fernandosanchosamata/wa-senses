@@ -47,6 +47,7 @@ import { conversationWindow,isWhatsAppChannel } from './commerce/window';
 import { beginConversationTurn, readConversationState, saveConversationAdvice } from './commerce/conversation-state';
 import { paymentPermission, planConversationTurn } from './commerce/conversation-policy';
 import { conversationPlanReply } from './commerce/conversation-response';
+import { createTurnTrace, type TurnTrace } from './observability/turn-trace';
 
 export interface SupportAgentState {
   conversationId: string | null;
@@ -265,17 +266,42 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
    * Called by the agents SDK scheduler when the msg-buffer task fires.
    * Processes accumulated messages as one input, runs the LLM loop, and
    * sends the chunked reply over the channel adapter.
+   *
+   * Wrapper de la Fase 6: crea la traza del turno y garantiza que se cierre
+   * incluso en los caminos con `return` temprano o con error.
    */
   async processBuffer(): Promise<void> {
+    const conversationId = this.state.conversationId;
+    const trace = conversationId && this.state.pendingMessages.length > 0
+      ? createTurnTrace(this.env, {
+          conversationId,
+          channel: this.state.channel ?? null,
+          messageCount: this.state.pendingMessages.length,
+        })
+      : undefined;
+    try {
+      await this.processBufferTurn(trace);
+    } catch (error) {
+      trace?.fail(error);
+      throw error;
+    } finally {
+      await trace?.finish();
+    }
+  }
+
+  private async processBufferTurn(trace?: TurnTrace): Promise<void> {
     // An already scheduled alarm may fire after a cooldown or human pause.
     // Keep the buffer for the next accepted message instead of answering now.
-    if (this.state.conversationId && await new ConversationsRepo(new Db(this.env.DB)).isPaused(this.state.conversationId)) return;
+    if (this.state.conversationId && await new ConversationsRepo(new Db(this.env.DB)).isPaused(this.state.conversationId)) {
+      trace?.skip('paused');
+      return;
+    }
     const buffered = [...this.state.pendingMessages];
     this.setState({ ...this.state, pendingMessages: [] });
-    if (buffered.length === 0) return;
+    if (buffered.length === 0) { trace?.skip('empty_buffer'); return; }
 
     const combined = buffered.map((m) => m.text).join("\n").trim();
-    if (!combined) return;
+    if (!combined) { trace?.skip('empty_text'); return; }
 
     const db = new Db(this.env.DB);
     const msgs = new MessagesRepo(db);
@@ -291,6 +317,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const userMessageId = await msgs.append(convId, "user", combined,{createdAt:receivedAt});
     if(isWhatsAppChannel(this.state.channel)&&!(await conversationWindow(db,convId)).open){
       console.warn('[whatsappWindowBlocked]',{conversationId:convId,stage:'before_generation'});
+      trace?.skip('whatsapp_window_closed');
       return;
     }
     await convs.touchLastMessage(convId);
@@ -329,13 +356,15 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
 
     // Resolve effective config (D1 settings overlaid on env defaults).
     const cfg = await resolveAgentConfig(this.env, toolNames);
-    if(cfg.sensesCommercial&&!(await beginConversationTurn(db,convId,userMessageId,combined)))return;
-    if(cfg.sensesCommercial&&!safetyRequest(combined)&&await db.first("SELECT id FROM tickets WHERE conversation_id=? AND status='in_progress' LIMIT 1",[convId]))return;
+    trace?.stage('config',{commercial:!!cfg.sensesCommercial,modelOverride:cfg.modelOverride??null,tools:cfg.enabledToolNames.length});
+    if(cfg.sensesCommercial&&!(await beginConversationTurn(db,convId,userMessageId,combined))){trace?.skip('stale_turn');return;}
+    if(cfg.sensesCommercial&&!safetyRequest(combined)&&await db.first("SELECT id FROM tickets WHERE conversation_id=? AND status='in_progress' LIMIT 1",[convId])){trace?.skip('human_takeover');return;}
     let commercialAdvice=cfg.sensesCommercial?await advice(db,convId):undefined;
     let understanding: ConversationUnderstanding | undefined;
 
     const guardedReply = await sensesGuard(this.env, convId, combined);
     if (guardedReply) {
+      trace?.stage('reply',{route:'guard'});
       await msgs.append(convId, 'assistant', guardedReply);
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[guardedReply]},this.env);
       return;
@@ -343,6 +372,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
 
     const welcome=receiptContext?.images.length?null:welcomeForGreeting(combined);
     if(welcome&&!await db.first("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') LIMIT 1",[convId])){
+      trace?.stage('reply',{route:'welcome'});
       await msgs.append(convId,'assistant',welcome,{toolCalls:[{toolName:'welcomeGreeting',automatic:true,status:'sent'}]});
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[welcome]},this.env);
       return;
@@ -369,30 +399,56 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       const interpreted=await understandConversation(this.env,db,convId,commercialAdvice,cfg.llm);
       commercialAdvice=interpreted.state;
       understanding=interpreted.understanding;
+      if(interpreted.meta){
+        trace?.stage('interpret',{
+          model:interpreted.meta.modelId??null,
+          durationMs:interpreted.meta.durationMs??null,
+          accepted:interpreted.meta.accepted??[],
+          rejected:interpreted.meta.rejected??[],
+          tokensIn:interpreted.meta.inputTokens??null,
+          tokensOut:interpreted.meta.outputTokens??null,
+        });
+        trace?.metaInfo({
+          modelInterpret:interpreted.meta.modelId??null,
+          tokensIn:interpreted.meta.inputTokens??null,
+          tokensOut:interpreted.meta.outputTokens??null,
+        });
+      }
       if(understanding){
+        trace?.stage('interpret',{
+          messageId:understanding.messageId,
+          intent:understanding.intent,
+          answeredField:understanding.answeredField,
+          action:understanding.action?.kind??null,
+          fields:Object.keys(understanding.facts??{}),
+        });
+        trace?.metaInfo({messageId:understanding.messageId});
         const canonical=await readConversationState(db,convId);
         if(canonical?.interpretation?.messageId!==understanding.messageId){
           const committed=await saveConversationAdvice(db,convId,commercialAdvice,understanding,canonical?.revision);
-          if(!committed)return;
+          if(!committed){trace?.skip('stale_interpretation');return;}
           commercialAdvice=committed.recommendation;
         }
       }
       const newest=await db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
-      if(newest?.id!==lastUserMsg?.id)return;
+      if(newest?.id!==lastUserMsg?.id){trace?.skip('superseded');return;}
       if(!understanding)commercialAdvice=await observeAdvice(db,convId,combined);
       // Short answers must keep working when the interpreter is unavailable.
       commercialAdvice=await bindPendingAnswer(db,convId,combined,commercialAdvice,lastUserMsg.created_at);
     }
     const conversationState=cfg.sensesCommercial?await readConversationState(db,convId):undefined;
+    if(conversationState) trace?.metaInfo({revisionBefore:conversationState.revision??null,revisionAfter:conversationState.revision??null});
     if(conversationState&&!capturedReceiptReply&&!receiptContext?.images.length){
       const contact=await continuityTurn(this.env,convId,conversationState,combined,lastUserMsg.created_at,cfg.enabledToolNames.includes('handoffHuman'));
       if(contact){
+        trace?.stage('reply',{route:'continuity',status:contact.status});
         await msgs.append(convId,'assistant',contact.reply,{toolCalls:[{toolName:'continuityContact',status:contact.status}]});
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[contact.reply]},this.env);
         return;
       }
     }
     const responsePlan=conversationState&&!capturedReceiptReply&&!receiptContext?.images.length?planConversationTurn(conversationState,combined,understanding):undefined;
+    if(responsePlan) trace?.stage('policy',{plan:responsePlan.kind,reason:responsePlan.reason});
     if(responsePlan&&conversationState){
       if(responsePlan.kind==='inform'){
         understanding={messageId:lastUserMsg!.id,answeredField:'none',pendingQuestion:null,clarification:null,facts:{},...understanding,
@@ -405,11 +461,13 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         if(cfg.enabledToolNames.includes('quoteService')){
           const result=await tools.quoteService.execute({offerId:plannedReply.refreshOfferId});
           refreshedQuoteId=result.quoteId;
+          trace?.stage('quote',{offerId:plannedReply.refreshOfferId,quoteId:result.quoteId??null,status:result.error??'presented',reason:'policy_refresh'});
           diagnostics=[{toolName:'conversationPolicy',status:'proposal_refresh_required'},{toolName:'quoteService',quoteId:result.quoteId,status:result.error??'presented'}];
           plannedReply=commercialToolReply('quoteService',result,{firstAttention:true,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure,patientSubject:commercialAdvice?.patientSubject});
         }else plannedReply='La propuesta necesita una revisión antes de continuar. El equipo puede ayudarte a confirmar las condiciones vigentes.';
       }
       if(plannedReply){
+        trace?.stage('reply',{route:'policy',plan:responsePlan.kind,reason:responsePlan.reason});
         const messageId=await msgs.append(convId,'assistant',plannedReply,{toolCalls:diagnostics});
         if(refreshedQuoteId)await new CommerceRepo(this.env).markPresented(refreshedQuoteId,messageId);
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(plannedReply,1)},this.env);
@@ -419,6 +477,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if(cfg.sensesCommercial&&understanding?.intent!=='information'&&understanding?.action?.kind!=='request_payment'&&!capturedReceiptReply&&!receiptContext?.images.length){
       const registrationReply=await registrationTurn(db,convId,combined);
       if(registrationReply){
+        trace?.stage('registration',{status:'collecting'});
+        trace?.stage('reply',{route:'registration'});
         await msgs.append(convId,'assistant',registrationReply,{toolCalls:[{toolName:'commercialRegistration',status:'collecting'}]});
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[registrationReply]},this.env);
         return;
@@ -431,6 +491,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       ?await firstAttentionStep(db,convId,combined,commercialAdvice,understanding):null;
     if(firstStep?.question){
       const diagnostic={toolName:'commercialSequence',status:firstStep.reason};
+      trace?.stage('sequence',{reason:firstStep.reason,hasQuery:!!firstStep.query});
+      if(firstStep.query)trace?.stage('catalog',{queryChars:firstStep.query.length,status:'sequence_query'});
+      trace?.stage('reply',{route:'sequence',reason:firstStep.reason});
       console.log('[commercialSequence]',{conversationId:convId,...diagnostic});
       await msgs.append(convId,'assistant',firstStep.question,{toolCalls:[diagnostic]});
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[firstStep.question]},this.env);
@@ -447,8 +510,10 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if(paymentRequested&&!firstStep?.query&&!capturedReceiptReply&&cfg.enabledToolNames.includes('acceptQuote')){
       const repo=new CommerceRepo(this.env);
       const proposal=await repo.db.first<{id:string;offer_id:string}>("SELECT id,offer_id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
+      trace?.stage('acceptance',{requested:true,proposalId:proposal?.id??null,offerId:proposal?.offer_id??null});
       if(proposal){
         const result=await repo.accept(convId,proposal.id);
+        trace?.stage('acceptance',{accepted:!('error' in result),status:'error' in result?result.error:result.status});
         if('error' in result&&['quote_changed','quote_not_available'].includes(result.error??'')&&cfg.enabledToolNames.includes('quoteService')){
           const quote=await tools.quoteService.execute({offerId:proposal.offer_id});
           const reply=commercialToolReply('quoteService',quote)!;
@@ -488,6 +553,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       :await selectedOffer(new CommerceRepo(this.env),convId,combined)):null;
     if(selected){
       const result=await tools.quoteService.execute({offerId:selected});
+      trace?.stage('quote',{offerId:selected,quoteId:result.quoteId??null,status:result.error??'presented',reason:'selection'});
+      trace?.stage('reply',{route:'quote',reason:'selection'});
       const reply=commercialToolReply('quoteService',result)!;
       const presentedMessageId=await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:selected},quoteId:result.quoteId,status:result.error??'presented'}]});
       if(result.quoteId&&!result.error)await new CommerceRepo(this.env).markPresented(result.quoteId,presentedMessageId);
@@ -497,9 +564,18 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if (directCatalogQuery !== null && cfg.enabledToolNames.includes('catalogQuery') && tools.catalogQuery?.execute) {
       const started = Date.now();
       const result = await tools.catalogQuery.execute({query:directCatalogQuery});
+      trace?.stage('catalog',{
+        status:result?.status??'error',
+        matches:result?.matches?.length??0,
+        needsAge:!!result?.needsAge,
+        pending:result?.pendingCount??0,
+        queryChars:directCatalogQuery.length,
+      });
       if(firstStep?.query&&result?.status==='found'&&result.matches?.length===1&&!result.needsAge){
         const offer=result.matches[0];
         const quote=await tools.quoteService.execute({offerId:offer.id});
+        trace?.stage('quote',{offerId:offer.id,quoteId:quote.quoteId??null,status:quote.error??'presented',reason:firstStep.reason});
+        trace?.stage('reply',{route:'quote',reason:firstStep.reason});
         let reply=commercialToolReply('quoteService',quote,{
           lowerPriceAlternative:firstStep.reason==='lower_price_requested',
           firstAttention:firstStep.reason==='ready_for_quote'||firstStep.reason==='price_requested',
@@ -529,6 +605,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         : 'No pude consultar el catálogo en este momento. Por favor, inténtalo nuevamente; no se ha registrado una solicitud ni un pago.');
       const diagnostic = {toolName:'catalogQuery',input:{query:directCatalogQuery},automatic:true,status:result?.status??'error',pendingCount:result?.pendingCount??0,needsAge:result?.needsAge??false,resultCount:result?.matches?.length??0,offerIds:(result?.matches??[]).map((offer:any)=>offer.id),durationMs:Date.now()-started};
       console.log('[directCatalog]',{conversationId:convId,...diagnostic});
+      trace?.stage('reply',{route:'catalog',status:result?.status??'error'});
       await msgs.append(convId,'assistant',reply,{toolCalls:[diagnostic]});
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(reply,1),interChunkDelayMs:cfg.interChunkDelayMs},this.env);
       this.setState({...this.state,toolCallsInLast2Turns:1});
@@ -663,6 +740,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     const { model, modelId, supportsPromptCache, provider: activeProvider } = createModel(this.env, tier, cfg.llm);
+    trace?.stage('reply',{route:'model'});
+    trace?.metaInfo({modelGenerate:modelId});
 
     // Cache the (large, stable) system prompt with an ephemeral cache breakpoint.
     // Only the system block is cached — messages change every turn. Cache hits

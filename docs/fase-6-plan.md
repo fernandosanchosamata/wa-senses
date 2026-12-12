@@ -222,11 +222,32 @@ Reglas:
 ### 6. Entregables por etapa
 
 **Etapa 1 — Trazas (base para todo).**
-- [ ] `turnId` propagado y tabla `turn_traces` aditiva.
-- [ ] Instrumentación de interpretación, política, catálogo, cotización, respuesta.
-- [ ] Redacción centralizada + pruebas de que no aparecen teléfonos, nombres, referencias ni claves.
-- [ ] Escritura best-effort y desactivable.
+- [x] `turnId` propagado y tabla `turn_traces` aditiva.
+- [x] Instrumentación de interpretación, política, catálogo, cotización, respuesta.
+- [x] Redacción centralizada + pruebas de que no aparecen teléfonos, nombres, referencias ni claves.
+- [x] Escritura best-effort y desactivable.
 - **Criterio:** reconstruir el incidente original turno por turno solo con la traza.
+
+**Estado al 11 dic 2026 (etapa 1 implementada):**
+
+| Pieza | Dónde | Estado |
+|---|---|---|
+| Tabla `turn_traces` + índices | `src/db/schema.sql` | Lista (aditiva) |
+| Módulo de traza, redacción y muestreo | `src/observability/turn-trace.ts` | Listo |
+| Envoltorio del turno (cierra incluso con error) | `src/agent.ts` (`processBuffer`) | Listo |
+| Etapas registradas | ingesta, config, interpretación (con aceptados/rechazados), estado, política, secuencia, catálogo, cotización, aceptación, registro, respuesta | Listo |
+| Interruptores | `TURN_TRACE=off`, `TURN_TRACE_SAMPLE=0..1` | Listo |
+| Pruebas | `test/observability/turn-trace.test.ts` (7), `agent-trace.test.ts` (3) | 10/10 |
+| Sin regresiones | 5.2 + replay + continuidad (31), agent/index/budget (15) | 46/46 |
+
+Decisiones de implementación tomadas:
+
+- La traza guarda **estructura, no contenido**: los campos de texto se sustituyen por su longitud y se enmascaran teléfonos, correos, referencias de pago y claves. Los importes y los ids (UUID) se conservan.
+- El cierre de la traza va en un `finally`, así ningún `return` temprano pierde el registro; un fallo al escribir solo emite `console.warn`.
+- `finish()` toma la última respuesta enviada de `messages` (longitud y herramienta) para deducir el desenlace, sin duplicar estado.
+- La entrega real (`queued`/`enviado`/`fallido`) queda para la Fase 7, que añadirá la bandeja de salida.
+
+Pendiente de esta etapa: validar el criterio reconstruyendo el incidente completo con trazas reales de la batería (requiere un volcado de trazas por corrida, que llega con el runner de la etapa 3).
 
 **Etapa 2 — Métricas.**
 - [ ] Consultas SQL de M1–M8.
