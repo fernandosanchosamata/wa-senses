@@ -48,7 +48,9 @@ async function declaredContactName(db:Db,conversationId:string):Promise<string|u
   const previous=messages[index+1];
   const askedName=previous?.role==='assistant'&&/\btu nombre\b/.test(normalize(previous.content));
   const introduction=askedName?content.trim().match(/^([\p{L}][\p{L}'-]*(?:\s+[\p{L}][\p{L}'-]*){0,4})(?:\s*[,;.!¿?]|$)/u):null;
-  const value=explicit?.[1]??(paired&&validPhone(paired[2])?paired[1]:undefined)??introduction?.[1];
+  const appointment=askedName?content.trim().match(/^([\p{Lu}][\p{L}\x27-]+)\s+quiero (?:una )?(?:cita|consulta)\b/u)?.[1]:undefined;
+  const given=appointment&&!/^(hola|buenas|hoy|tambien|yo|solo|ahora|si|manana|disculpa|gracias|entonces|bien|ok|claro)$/.test(normalize(appointment))?appointment:undefined;
+  const value=explicit?.[1]??(paired&&validPhone(paired[2])?paired[1]:undefined)??introduction?.[1]??given;
   if(value&&namePart(value))return namePart(value);
  }
 }
@@ -121,6 +123,44 @@ function correctionFrom(state:Registration,text:string,facts:ConversationUnderst
  if(current(facts?.relationship)&&state.recipient==='other')return {changes:{relationship:facts!.relationship!.value},label:'el parentesco'};
 }
 /** Patient identity belongs to the quote, not to the sender's profile name. */
+// A complaint is never a name.
+export function patientAnswer(saved:Registration|undefined,text:string,pendingKind?:string):{name?:string;contactName?:string;reminder?:boolean}|undefined{
+ if(saved?.pending==='patientName'&&!saved.declined&&pendingKind==='identity'&&/^(?:si|si por favor)[.! ]*$/.test(normalize(text)))
+   return {reminder:true};
+ if(saved&&!saved.declined&&pendingKind==='identity'&&/^[\p{Lu}][\p{L}'-]{1,50}$/u.test(text.trim())&&
+    !/^(?:ok|vale|dale|bien|listo|correcto|claro|perfecto|despues|manana|buenas|pagar|pague|comprobante|transferencia|yape|plin|ayuda|cancelar|apellido|nombre|contacto|entiendo|horario|precio|cuanto|continuar|agendar|disculpa|dudas|otro|otra)$/.test(normalize(text))){
+   if(saved.pending==='patientSurname'){
+     const name=completeName(saved.patientGivenName,text);
+     if(name)return {name};
+   }
+   if(saved.pending==='contactSurname'){
+     const contactName=completeName(saved.contactGivenName,text);
+     if(contactName)return {contactName};
+   }
+ }
+ const selfName=saved?.recipient==='self'&&pendingKind==='identity'&&saved.pending==='patientName';
+ if(!saved?.pending||saved.declined||(!selfName&&saved.recipient!=='other'))return;
+ const s=normalize(text);
+ if(/^ya (?:te |les )?(?:di|dije|pase|envie) (?:el |su )?nombre(?: y apellido)?[. !]*$/.test(s))return {reminder:true};
+ const suffix=/\s+es el nombre de mi (?:hijo|hija)[.! ]*$/iu;
+ const explicit=suffix.test(text);
+ if(selfName&&(explicit||/\b(?:soy|me|mi|hijo|hija|paciente|transferencia|precio|buen|muchas|mas|tarde|despues|acepto|cancelar|cuenta|enviar|datos|necesito|llamar|autorizo|equipo|prefiero|numero|envio|quiero|yape|plin|horarios|atencion)\b/.test(s)))return;
+ if(saved.pending!=='patientName'&&!explicit)return;
+ const raw=text.replace(suffix,'').trim();
+ if(!/^[\p{L}'-]+(?:\s+[\p{L}'-]+){1,3}$/u.test(raw)||
+    /\b(?:ya|te|lo|le|me|mi|la|el|en|es|se|hijo|hija|nombre|apellido|como|cuando|donde|que|puedo|podria|pueden|quiero|deseo|pagar|pague|comprobante|adelanto|llamada|horario|consulta|sesion|cita|para|por|favor|buenos|buenas|tardes|dias|noches|otra|vez|duda|mas|informacion|cuanto|cuesta|claro|de acuerdo)\b/.test(normalize(raw)))return;
+ const name=fullName(raw);
+ if(name&&(!saved.patientName||normalize(saved.patientName)===normalize(name)))return {name};
+}
+
+export function contactAnswer(state:Awaited<ReturnType<typeof readConversationState>>,text:string){
+ const saved=state?.registration;
+ return saved?.pending==='contact' && !saved.declined && state?.owner.kind==='bot' &&
+   state.proposal?.id===saved.quoteId && state.proposal.patientId===state.patient.id &&
+   state.pending?.kind==='contact' && state.pending.quoteId===saved.quoteId && state.pending.patientId===state.patient.id &&
+   /^(?:si|si por favor|correcto|por aqui|este mismo whatsapp|no)[.! ]*$/.test(normalize(text));
+}
+
 export async function registrationTurn(db:Db,conversationId:string,text:string,start=false):Promise<string|undefined>{
  const q=await db.first<{id:string}>("SELECT id FROM commercial_quotes q WHERE conversation_id=? AND status='accepted' AND NOT EXISTS(SELECT 1 FROM commercial_quotes newer WHERE newer.conversation_id=q.conversation_id AND newer.created_at>q.created_at) ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
  if(!q)return;
@@ -139,7 +179,11 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  if(!state.contactName&&contact)state.contactName=contact;
  const storedUnderstanding=canonical?.interpretation??metadata.conversationUnderstanding as ConversationUnderstanding|undefined;
  const latest=await db.first<{id:string}>("SELECT id FROM messages WHERE conversation_id=? AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1",[conversationId]);
- const understanding=storedUnderstanding?.messageId===latest?.id?storedUnderstanding:undefined;
+ const answer=!start&&canonical?.proposal?.id===q.id&&canonical.proposal.patientId===canonical.patient.id?patientAnswer(state,text,canonical.pending?.kind):undefined;
+ if(answer?.contactName)state.contactName=answer.contactName;
+ if(answer?.name)state.patientName=answer.name;
+ const sameChannel=!start && canonical?.lastUserMessageId===latest?.id && saved?.quoteId===q.id && contactAnswer(canonical,text);
+ const understanding=!answer&&!sameChannel&&storedUnderstanding?.messageId===latest?.id?storedUnderstanding:undefined;
  const facts=understanding?.facts;
  if(facts?.registrationDeferred&&facts.registrationDeferred.messageId===latest?.id){
   state.declined=facts.registrationDeferred.value==='true';
@@ -226,9 +270,23 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
  if(state.pending==='patientName'&&state.patientGivenName)state.pending='patientSurname';
  if(state.pending==='contactName'&&state.contactGivenName)state.pending='contactSurname';
  const n=normalize(text.replace(/\[IMAGE_URL:[^\]]*\]/g,''));
+ if(!start && !state.declined && saved?.quoteId===q.id && state.pending==='patientName' &&
+    canonical?.pending?.kind==='identity' && canonical.proposal?.id===q.id &&
+    canonical.proposal.patientId===canonical.patient.id && /^(?:si|si por favor)[.! ]*$/.test(n)){
+  const payment=await db.first<{amount_minor:number;status:string}>("SELECT amount_minor,status FROM commercial_payments WHERE quote_id=? AND conversation_id=?",[q.id,conversationId]);
+  const amount=payment&&Number.isSafeInteger(payment.amount_minor)&&payment.amount_minor>0?` de S/ ${(payment.amount_minor/100).toFixed(2)}`:'';
+  const pending=payment?.status==='pending'
+    ? `Entendido. El adelanto${amount} sigue pendiente; cuando lo realices, envía el comprobante por aquí. `
+    : payment?.status==='verified'?'Entendido. El adelanto figura verificado. ':'Entendido. ';
+  const subject=canonical.recommendation.patientSubject;
+  const ask=subject==='hijo'||subject==='hija'
+    ? `¿cuál es el nombre y apellido de tu ${subject}?`
+    : subject==='self'?'¿cuál es tu nombre y apellido?':'¿cuál es el nombre y apellido de la persona que recibirá la atención?';
+  return `${pending}Para completar el registro, ${ask}`;
+  }
  if(!start&&understanding&&(understanding.intent!=='answer'||!['identity','recipient','contact','relationship'].includes(understanding.answeredField)))return;
  if(!start&&!understanding&&(isInformationQuestion(text)||/\b(muestrame|mostrar|catalogo|opciones|pague|comprobante|cancela|cancelar)\b/.test(n)))return;
- if(!start&&!understanding&&saved?.quoteId===q.id&&state.pending){
+ if(!start&&!understanding&&!answer&&saved?.quoteId===q.id&&state.pending){
   if(/\b(no quiero (?:dar|compartir|registrar)|no guardes|no autorizo|despues|mas tarde|luego)\b/.test(n)){
    state.declined=true;
    await save(db,conversationId,state,canonical?.revision,latest?.id);
@@ -294,8 +352,21 @@ export async function registrationTurn(db:Db,conversationId:string,text:string,s
   otherContact:'¿Qué número prefieres que utilicemos? Incluye el código de país, por favor.',
  };
  if(!state.pending)return;
- return canonical?.recommendation.visit==='returning'
-  ? 'Para coordinar tu sesión, necesito confirmar un dato que aún no tengo disponible por aquí. '+questions[state.pending]
+ if(answer?.reminder||answer?.name&&saved?.patientName){
+  if(!state.patientName&&state.recipient==='self')return 'Disculpa, no pude identificar tus datos con seguridad. ¿Me confirmas tu nombre y apellido?';
+  if(!state.patientName)return 'Disculpa, no pude identificar el dato con seguridad. ¿Me confirmas cuál es el nombre completo de tu hijo o hija?';
+  const contactField=state.pending==='contactName'||state.pending==='contactSurname';
+  if(state.pending==='contactSurname')return answer.reminder
+    ? 'Sí, ya registré el nombre completo del paciente. Me refería a tu apellido como persona de contacto. Podemos dejar ese dato para después.'
+    : 'Gracias, el nombre del paciente ya quedó registrado. Solo falta tu apellido como persona de contacto. Puedes compartirlo cuando quieras.';
+  if(contactField)return answer.reminder
+    ? 'Tienes razón, ya tengo el nombre del paciente. Disculpa la confusión. Para la coordinación falta completar tus datos como persona de contacto.'
+    : 'Gracias por confirmarlo. '+questions[state.pending];
+  return 'Gracias por aclararlo. Ya tengo el nombre del paciente. '+questions[state.pending];
+ }
+ if(answer?.name)return (state.recipient==='self'?'Gracias. ':'Gracias, ya tengo el nombre del paciente. ')+questions[state.pending];
+ return start&&canonical?.recommendation.visit==='returning'&&!saved?.pending
+  ? 'Para completar el registro de la sesión, necesito un dato más. '+questions[state.pending]
   : questions[state.pending];
 }
 async function save(db:Db,conversationId:string,state:Registration,revision?:number,messageId?:string){

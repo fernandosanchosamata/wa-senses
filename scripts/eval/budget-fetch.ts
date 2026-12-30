@@ -11,6 +11,7 @@ const paidEndpoints = new Set([
 const budgetedModels = new Set([
   "claude-haiku-4-5-20251001", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6",
   "gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-5.4-mini",
+  "openai/gpt-6-luna", "anthropic/claude-haiku-5.5",
   "openai/gpt-4.1-mini", "openai/gpt-5.4-mini",
   "anthropic/claude-haiku-4.5", "anthropic/claude-sonnet-4.5",
   "liquid/lfm-3-1.7b:free",
@@ -23,6 +24,8 @@ const budgetedModels = new Set([
 // Límites máximos por millón de tokens; OpenRouter filtra proveedores por
 // estos valores. Se mantienen por encima de sus tarifas estándar.
 const routerPrices: Record<string, { prompt: number; completion: number }> = {
+  "openai/gpt-6-luna": { prompt: 0.1, completion: 0.5 },
+  "anthropic/claude-haiku-5.5": { prompt: 0.1, completion: 0.5 },
   "openai/gpt-4.1-mini": { prompt: 0.5, completion: 2 },
   "openai/gpt-5.4-mini": { prompt: 1, completion: 6 },
   "anthropic/claude-haiku-4.5": { prompt: 1.25, completion: 6.25 },
@@ -107,7 +110,9 @@ export function budgetFetch(budget: EvalBudget, persist: () => void, send: typeo
       body.provider = { max_price: { ...rates, request: 0 } };
     }
     const requestBody = openrouter || cloudflareEndpoint ? JSON.stringify(body) : init.body;
-    const inputTokens = (Buffer.byteLength(requestBody, "utf8") + 2048) * (anthropic ? 3 : 1);
+    // Luna cache writes cost 1.25 times the standard input rate.
+    const inputMargin = anthropic ? 3 : body.model === "openai/gpt-6-luna" ? 1.25 : 1;
+    const inputTokens = Math.ceil((Buffer.byteLength(requestBody, "utf8") + 2048) * inputMargin);
     const rates = routerPrices[body.model];
     const cost = url.hostname === "ai-gateway.kilo.ai" ? 0 : cloudflareEndpoint
       ? (inputTokens + 4 * output) / 1_000_000

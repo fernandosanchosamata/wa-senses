@@ -78,8 +78,8 @@ describe("EvalBudget", () => {
   });
 
   it("lee los topes del entorno y rechaza valores inválidos", () => {
-    expect(capsFromEnv({})).toEqual({ maxRunUsd: 1, maxWeekUsd: 2 });
-    expect(capsFromEnv({ EVAL_MAX_RUN_USD: "2" })).toEqual({ maxRunUsd: 1, maxWeekUsd: 2 });
+    expect(capsFromEnv({})).toEqual({ maxRunUsd: 2, maxWeekUsd: 8 });
+    expect(capsFromEnv({ EVAL_MAX_RUN_USD: "3", EVAL_MAX_WEEK_USD: "9" })).toEqual({ maxRunUsd: 2, maxWeekUsd: 8 });
     expect(capsFromEnv({ EVAL_MAX_RUN_USD: "0" })).toBeNull();
     expect(capsFromEnv({ EVAL_MAX_WEEK_USD: "no" })).toBeNull();
     expect(capsFromEnv({ EVAL_MAX_RUN_USD: "0.1", EVAL_MAX_WEEK_USD: "0.5" }))

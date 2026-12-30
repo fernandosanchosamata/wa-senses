@@ -290,7 +290,7 @@ Notas de lectura:
 |---|---|---|
 | Runner | `scripts/eval/runner.ts` | Orquesta la batería por escenario con D1 aislado y salida capturada. Modo `critical` (simulado) y `live` (modelo real). |
 | Batería | `scripts/eval/senses-scenarios.ts` | 9 escenarios con `asserts` deterministas y `rubric` opcional; reutilizable en ambos modos. |
-| Presupuesto | `scripts/eval/budget.ts` | OpenRouter: tope por corrida (USD 1) y semanal (USD 2, ventana móvil de 7 días), libro local, aborto con resultados parciales. |
+| Presupuesto | `scripts/eval/budget.ts` | OpenRouter: tope por corrida (USD 1) y semanal (USD 5, ventana móvil de 7 días), libro local, aborto con resultados parciales. |
 | Reporte | `scripts/eval/report.ts` | JSON `version: 1` + resumen de consola + comparación con la corrida anterior. |
 | Manifiesto | `scripts/eval/manifest.ts` | Commit, estado sucio, hashes de prompt/política/catálogo/batería y modelos. |
 | Juez | `scripts/eval/judge.ts` | Haiku por defecto; Sonnet solo con `EVAL_JUDGE=strong`; nunca decide dinero. |
@@ -324,8 +324,8 @@ Verificación (12 dic 2026):
 
 **Correcciones de la etapa 3.** El [plan principal](../PLAN-IMPLEMENTACION-CONVERSACIONAL.md#correcciones-de-la-etapa-3) concentra las tareas y criterios de avance. El informe actualizado conserva los diálogos de prueba de los turnos finalizados. Los informes históricos siguen incompletos. El bloque A verificó la captura local con 13 escenarios y añadió diagnósticos por turno. La recuperación automática sigue controlada por datos de prueba, con casos con y sin resultados. En B se comprobará la generación real.
 
-**Etapa 4 - CI y versionado.**
-- [ ] Job `eval:critical` en cada PR y `eval:live` programado.
+**Etapa 4 opcional al final del piloto.** El versionado ya está implementado. El despliegue directo con Wrangler es independiente de la integración de CI.
+- [ ] Valorar un job de `eval:critical` por PR y `eval:live` bajo demanda.
 - [ ] Plantilla de PR con tabla comparativa.
 - [x] Manifiesto de versión por corrida (adelantado a la etapa 3).
 - **Criterio:** un cambio de prompt se acepta o rechaza con evidencia reproducible.

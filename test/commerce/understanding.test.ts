@@ -16,7 +16,7 @@ import { Db } from '../../src/db/client';
 import { ConversationsRepo } from '../../src/db/conversations';
 import { MessagesRepo } from '../../src/db/messages';
 import { understandConversation } from '../../src/commerce/understanding';
-import { advice } from '../../src/commerce/advice';
+import { advice, firstAttentionStep } from '../../src/commerce/advice';
 import type { Env } from '../../src/env';
 
 let mf: Awaited<ReturnType<typeof createTestMiniflare>>;
@@ -70,6 +70,47 @@ function interpretation(overrides: Record<string, unknown>) {
 }
 
 describe('Interpretación — validación semántica de la evidencia', () => {
+  it('retiene edad y paciente al responder con un pronombre aunque falten datos del modelo',async()=>{
+    const messages=new MessagesRepo(db);
+    await messages.append(conv,'user','Mi hijo de 8 años tiene problemas en el colegio');
+    generateObjectMock.mockResolvedValue(interpretation({intent:'care_request',facts:[]}));
+    const initial=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(initial.state).toMatchObject({patientSubject:'hijo',age:8});
+    await messages.append(conv,'assistant','¿Ya recibió atención en SENSES o es su primera consulta?');
+    const answer='Es para él, es la primera vez que va a terapia';
+    const id=await messages.append(conv,'user',answer);
+    generateObjectMock.mockResolvedValue(interpretation({intent:'answer',facts:[
+      {field:'patientSubject',value:'other',messageId:id,evidence:answer,confidence:'high'},
+    ]}));
+    const next=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(next.state).toMatchObject({patientSubject:'hijo',visit:'new',age:8});
+    expect(next.understanding?.answeredField).toBe('visit');
+  });
+
+  it('reiniciar la consulta no cambia al hijo por el remitente ni borra su visita',async()=>{
+    const messages=new MessagesRepo(db);
+    const turn=async(text:string,subject:string,visit:string)=>{
+      const id=await messages.append(conv,'user',text);
+      generateObjectMock.mockResolvedValue(interpretation({intent:'care_request',facts:[
+        {field:'patientSubject',value:subject,messageId:id,evidence:text,confidence:'high'},
+        {field:'visit',value:visit,messageId:id,evidence:text,confidence:'high'},
+      ]}));
+      return understandConversation(env,db,conv,await advice(db,conv),{});
+    };
+    await turn('Mi hijo ya recibió atención en SENSES','hijo','returning');
+    const next=await turn('queiro empexar de nuevo con la primera consulta','self','new');
+    expect(next.state).toMatchObject({patientSubject:'hijo',visit:'returning'});
+  });
+
+  it.each(["Mar\u00eda quiero una cita para control de ira", "Me llamo Ana", "Mario, consulta por control de ira"].flatMap(text=>["self","other"].map(value=>({text,value}))))("no deduce $value a partir de $text", async ({text,value})=>{
+    const id=await new MessagesRepo(db).append(conv,"user",text);
+    generateObjectMock.mockResolvedValue(interpretation({ intent:"care_request", facts:[
+      {field:"patientSubject", value, evidence:text, messageId:id, confidence:"high"},
+    ] }));
+    const result=await understandConversation(env,db,conv,await advice(db,conv),{});
+    expect(result.understanding?.facts.patientSubject).toBeUndefined();
+    expect(result.meta?.rejected).toContainEqual({field:"patientSubject",reason:"contact_is_not_patient_evidence"});
+  });
   it.each([
     '¿Te gustaría saber algo más o prefieres que avancemos con la reserva del espacio?',
     '¿Tienes alguna duda o deseas continuar con la contratación?',
@@ -109,6 +150,7 @@ describe('Interpretación — validación semántica de la evidencia', () => {
   );
 
   it.each([
+    ['Soy Luis, mi hijo tiene dificultades en el colegio y quiero saber cómo ayudarlo','new',undefined],
     ['Me atendí en otro centro','new',undefined],
     ['Me atendí en otro centro','returning',undefined],
     ['Es mi primera consulta en SENSES','new','new'],
@@ -206,5 +248,49 @@ describe('Interpretación — validación semántica de la evidencia', () => {
 
     const result = await understandConversation(env, db, conv, await advice(db, conv), {});
     expect(result.state.patientSubject).toBe('other');
+  });
+
+  it('conserva la atención externa y responde el precio sin repetir la pregunta de visitas', async () => {
+    const messages = new MessagesRepo(db);
+    const firstText = 'Me atendí en otro centro y quiero retomar terapia para mí';
+    await messages.append(conv, 'user', firstText);
+    generateObjectMock.mockResolvedValue(interpretation({
+      intent: 'care_request',
+      facts: [],
+      action: { kind: 'none', targetId: null, query: null, evidence: firstText, confidence: 'high' },
+    }));
+    const first = await understandConversation(env, db, conv, await advice(db, conv), {});
+    expect(first.state).toMatchObject({ patientSubject: 'self', externalCare: true });
+    expect(first.state.visit).toBeUndefined();
+
+    await messages.append(conv, 'assistant', '¿Ya has recibido atención en SENSES o sería tu primera consulta? 😊');
+    const price = '¿Cuánto cuesta?';
+    await messages.append(conv, 'user', price);
+    generateObjectMock.mockResolvedValue(interpretation({
+      intent: 'information',
+      facts: [],
+      action: { kind: 'none', targetId: null, query: null, evidence: price, confidence: 'high' },
+    }));
+    const second = await understandConversation(env, db, conv, await advice(db, conv), {});
+    expect(second.state.externalCare).toBe(true);
+    const step = await firstAttentionStep(db, conv, price, second.state, second.understanding);
+    expect(step).toEqual({ query: 'consulta sesion regular senior', reason: 'external_price_inquiry' });
+  });
+
+  it('descarta visitas y especialización propuestas por el intérprete sin respaldo en una pregunta de precio', async () => {
+    const text = '¿Cuánto cuesta?';
+    const id = await new MessagesRepo(db).append(conv, 'user', text);
+    generateObjectMock.mockResolvedValue(interpretation({
+      intent: 'information',
+      facts: [
+        { field: 'visit', value: 'new', messageId: id, evidence: text, confidence: 'high' },
+        { field: 'specializationRequested', value: 'true', messageId: id, evidence: text, confidence: 'high' },
+      ],
+    }));
+    const result = await understandConversation(env, db, conv, await advice(db, conv), {});
+    expect(result.state.visit).toBeUndefined();
+    expect(result.state.specializationRequested).toBeUndefined();
+    expect(result.meta?.rejected).toContainEqual(expect.objectContaining({ field: 'visit' }));
+    expect(result.meta?.rejected).toContainEqual(expect.objectContaining({ field: 'specializationRequested', reason: 'missing_specialization_evidence' }));
   });
 });

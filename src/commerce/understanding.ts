@@ -4,10 +4,10 @@ import { Db } from '../db/client';
 import type { Env } from '../env';
 import { createModel, llmCredentialValues, type LlmOverrides } from '../llm/provider';
 import { formatLlmError } from '../llm/errorDetail';
-import { saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, explicitlyExternalVisit, type Advice } from './advice';
+import { normalize, saveAdvice, isConcreteQuestion, shortAnswerKind, validPriceConcernFact, subjectIn, visitAnswer, asksVisit, explicitlyExternalVisit, externalCareStatement, externalCareAboutContact, type Advice } from './advice';
 import { readConversationState, saveConversationAdvice } from './conversation-state';
 import { pendingQuestionKind, isChoiceAffirmation } from './acceptance';
-import { choiceClarification, packagePermission } from './conversation-policy';
+import { choiceClarification, packagePermission, restartRegular, repeatedConcern } from './conversation-policy';
 
 const factFields = z.enum(['patientSubject', 'visit', 'contactGivenName', 'contactSurname',
   'patientGivenName', 'patientSurname', 'priceConcern', 'specializationRequested', 'unsure', 'contactConfirmed', 'relationship', 'contactPhone', 'registrationDeferred', 'declined', 'age', 'audience']);
@@ -80,6 +80,7 @@ Los errores de ortografía no cambian el significado; interpreta la intención.
 La atención en otro centro por sí sola no indica si es la primera visita a SENSES. Omite visit si no hay evidencia al respecto.
 visit: new o returning, referente al PACIENTE y a atenciones previas en SENSES; conocer la marca no significa haberse atendido.
 contactGivenName/contactSurname: nombres/apellidos de quien escribe. patientGivenName/patientSurname: del paciente.
+Presentarse por nombre, incluso seguido de «consulta por» y un motivo, no acredita patientSubject=self. Pregunta a quién atenderemos si falta ese dato.
 No inventes apellidos; usa la pregunta previa para distinguir un apellido aislado. No uses nombres de perfil.
 Al cambiar de paciente no reutilices sus nombres, antecedentes o visita; informa solo datos del paciente actual.
 priceConcern: explicit si expresa que está caro o solicita una alternativa económica; undecided si quiere pensarlo. El silencio o un agradecimiento no prueban falta de presupuesto.
@@ -101,7 +102,8 @@ request_payment: quiere pagar o recibir los datos para pagar la propuesta más r
 «Quiero pagar», «pásame los datos», «adelante» o «sí» pueden expresar esto según la pregunta anterior; no si responden sobre identidad, antecedentes, dudas, otra oferta o una condición pendiente.
 Una pregunta sobre el precio, el costo, la tarifa o el adelanto («¿cuánto cuesta?», «¿cuál es el precio?», «¿y el costo?») es información, no request_payment, aunque ya exista una propuesta presentada. Usa request_payment si pide pagar, adelantar, depositar o recibir los datos para pagar. También si acepta inequívocamente la última propuesta con precio («Está bien ese») sin otra pregunta pendiente. Exige evidencia literal y el ID de esa propuesta.
 Si la pregunta anterior ofrece dos caminos (por ejemplo, saber más o reservar), un «sí» no elige ninguno. Marca ambiguous con acción none y pregunta cuál prefiere. Un «sí» después de una explicación informativa tampoco autoriza un pago.
-No confundir «cómo funciona el pago», «ya pagué», una objeción, rechazo o intención hipotética con request_payment.
+No confundir «cómo funciona el pago», «cómo hago el pago», «ya pagué», una objeción, rechazo o intención hipotética con request_payment.
+Si el registro pide el nombre del paciente, un nombre y apellido aislados responden a identity. Extrae patientGivenName y patientSurname, sin atribuirlos al contacto de un hijo ni reactivar un pago anterior. «Ya te di el nombre» no contiene un nombre.
 select_offer: elige una oferta del catálogo mostrado, por descripción, ordinal o preferencia; targetId debe pertenecer a offers. No selecciona una oferta por preguntar sobre ella.
 confirm_package: confirma conocer y querer el paquete cuyo alcance fue explicado; targetId debe ser state.understandingOfferId. No basta interés ni un sí a otra pregunta.
 show_catalog: pide listar servicios o alternativas; query describe lo solicitado sin inventar datos.
@@ -173,8 +175,37 @@ export async function understandConversation(
       if (result.object.intent === 'ambiguous' && fact.messageId === latest.id) return 'ambiguous_intent';
       const row = rows.find(r => r.id === fact.messageId);
       if (!row || row.role !== 'user' || !row.content.includes(fact.evidence)) return 'evidence_not_literal';
+      // A service restart without a new recipient keeps the current patient's history.
+      if (restartRegular(row.content) && !subjectIn(row.content) && !/\b(?:para|otro|otra|ahora mi)\b/.test(normalize(row.content))) {
+        const recipient=canonical?.patient.subject ?? state.patientSubject ?? priorSubject;
+        if (fact.field==='patientSubject' && recipient && fact.value!==recipient) return 'no_patient_change';
+        if (fact.field==='visit' && fact.value==='new' && (canonical?.recommendation.visit ?? state.visit)==='returning') return 'restart_is_not_first_visit';
+      }
+      if (fact.field==='visit') {
+        const question=rows[rows.indexOf(row)-1];
+        const prior=rows[rows.indexOf(row)-2];
+        if (prior?.role==='user' && repeatedConcern(row.content,prior.content)) return 'repeated_concern';
+        const answeringVisit=question?.role==='assistant' && asksVisit(question.content);
+        if (!answeringVisit && !/\b(?:primer[ao]?|priemra|nunca|antes|anteriormente|vez|nuevo|nueva|sesion\w*|terapia|atendi\w*|recibi\w*|paciente|retomar|continuar|fuimos|fui|asisti\w*|acudi\w*|ido|tratamiento|evaluacion)\b/.test(normalize(row.content)))
+          return 'missing_visit_evidence';
+      }
+      // Asking for an appointment does not identify who will attend.
+      if (fact.field==='patientSubject' && !subjectIn(row.content) &&
+          /^(?:[\p{L}'-]+,?\s+){0,3}quiero (?:una )?(?:cita|consulta)(?: (?:para|por|sobre) .+)?[.! ]*$/iu.test(row.content.trim()) &&
+          !/\b(?:otra persona|alguien|yo|mi|me pasa|tengo|padezco|siento|mis|conmigo)\b/iu.test(normalize(row.content))) return 'contact_is_not_patient_evidence';
+      if (fact.field==='patientSubject' && !subjectIn(row.content) &&
+          /^(?:(?:me llamo|mi nombre es)\s+)?[\p{L}'-]+(?: [\p{L}'-]+){0,2}(?:,\s*consulta (?:por|sobre) .+)?[.! ]*$/iu.test(row.content.trim()) &&
+          /^(?:me llamo|mi nombre es) |,\s*consulta (?:por|sobre) /iu.test(row.content) &&
+          !/\b(?:yo|mi|me pasa|tengo|padezco|siento)\b/iu.test(row.content.replace(/^mi nombre es /i,''))) return 'contact_is_not_patient_evidence';
       if (fact.field === 'visit' &&
           explicitlyExternalVisit(row.content) && !/\bsenses\b/i.test(row.content)) return 'external_prior_care';
+      if (fact.field === 'visit' && isConcreteQuestion(row.content)) return 'concrete_question_is_not_visit_answer';
+      if (fact.field === 'specializationRequested' && fact.value === 'true' &&
+          !/\b(?:mayor (?:grado de )?especializacion|mas especializad[oa]|mas experiencia|mas experto|mayor experiencia|master)\b/.test(normalize(fact.evidence)))
+        return 'missing_specialization_evidence';
+      if (fact.field === 'unsure' && fact.value === 'true' &&
+          !/\b(?:no se|no sabe|no tengo claro|no tenemos claro|mmm)\b/.test(normalize(fact.evidence)))
+        return 'missing_unsure_evidence';
       return undefined;
     };
     const accepted = result.object.facts.filter(fact => rejectionReason(fact) === undefined);
@@ -213,10 +244,24 @@ export async function understandConversation(
         result.object.action.kind='none';
       }
     }
+    // A pronoun in a visit answer refers to the existing patient.
+    if ((canonical?.pending?.kind==='visit'||asksVisit(priorQuestion)) && visitAnswer(latest.content)==='new' &&
+        /primera vez que/.test(normalizedAnswer)){
+      facts.visit={field:'visit',value:'new',messageId:latest.id,evidence:latest.content,confidence:'high'};
+      if(/^es para (el|ella) /.test(normalizedAnswer) && (state.patientSubject || priorSubject)){
+        if(previous?.facts.patientSubject)facts.patientSubject=previous.facts.patientSubject;
+        else delete facts.patientSubject;
+      }
+      result.object.intent='answer';result.object.answeredField='visit';
+      result.object.clarification=null;result.object.action.kind='none';
+    }
     // Deterministic bridge: if the interpreter extracted the relative but not
     // the patient, the customer's own words still identify who needs care.
     const inferred=subjectIn(latest.content);
     if(inferred)facts.patientSubject={field:'patientSubject',value:inferred,messageId:latest.id,evidence:latest.content,confidence:'high'};
+    const childAge=normalizedAnswer.match(/\bmi (hijo|hija) de (\d{1,2}) anos\b/);
+    if(childAge && inferred===childAge[1] && !/\b(?:otro|otra|hermano|hermana)\b/.test(normalizedAnswer))
+      facts.age={field:'age',value:childAge[2],messageId:latest.id,evidence:latest.content,confidence:'high'};
     const subject = facts.patientSubject?.value;
     if (subject && ['self', 'other', 'hijo', 'hija', 'pareja', 'madre', 'padre', 'hermano', 'hermana'].includes(subject)) {
       if ((priorSubject && priorSubject !== subject) || (state.patientSubject && state.patientSubject !== subject)) {
@@ -232,6 +277,11 @@ export async function understandConversation(
     const visit = facts.visit?.value;
     if ((visit === 'new' || visit === 'returning') &&
       (facts.visit?.messageId===latest.id || (!state.visit&&!state.externalCare))) state.visit = visit;
+    // External care must survive the interpreter's output; otherwise a later
+    // price question can be hidden behind the visit prompt.
+    if (externalCareStatement(latest.content) && !externalCareAboutContact(latest.content, state.patientSubject)) {
+      state.externalCare = true;
+    }
     const concern = facts.priceConcern?.value;
     if (concern === 'explicit' || concern === 'undecided') state.priceConcern = concern;
     const concernIndex=rows.findIndex(row=>row.id===facts.priceConcern?.messageId);

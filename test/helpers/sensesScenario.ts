@@ -46,6 +46,14 @@ const harnessState = vi.hoisted(() => ({
   knowledge: undefined as unknown,
 }));
 
+vi.mock("../../src/media/incoming", async importOriginal => ({
+  ...await importOriginal<typeof import("../../src/media/incoming")>(),
+  prepareImageMessage: async () => ({ role: "user", content: [
+    { type: "image", mediaType: "image/png", image: Uint8Array.from(Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")) },
+  ] }),
+}));
+
 vi.mock("agents", () => ({
   Agent: class {
     state: any;
@@ -379,7 +387,7 @@ export interface SensesScenario {
   dispose: () => Promise<void>;
 }
 
-export async function createSensesScenario(options?: { channelUserId?: string }): Promise<SensesScenario> {
+export async function createSensesScenario(options?: { channelUserId?: string; snapshot?: {settings: Record<string,string>; offers: typeof SENSES_OFFERS} }): Promise<SensesScenario> {
   const mf = await createTestMiniflare();
   const env = {
     DB: await mf.getD1Database("DB"),
@@ -409,10 +417,11 @@ export async function createSensesScenario(options?: { channelUserId?: string })
     commercial_payment_instructions: "Yape: 900 000 000\nTitular: Senses Psicólogos",
     commercial_payment_recipient: "Senses Psicólogos",
     buffer_seconds: "1",
+    ...options?.snapshot?.settings,
   });
 
   const repo = new CommerceRepo(env);
-  for (const offer of SENSES_OFFERS) await repo.save(offer);
+  for (const offer of options?.snapshot?.offers ?? SENSES_OFFERS) await repo.save(offer);
 
   const channelUserId = options?.channelUserId ?? "opaque::senses::fase1";
   const conversation = await new ConversationsRepo(db).getOrCreate("zernio", channelUserId, "Paciente de prueba");
@@ -470,6 +479,13 @@ function liveBindings(): Record<string, string> {
 export interface TurnOptions {
   understanding?: QueuedUnderstanding;
   llmReply?: string;
+  /**
+   * Solo modo simulado: el modelo "decide" ejecutar esta herramienta antes de
+   * responder. Si la herramienta ya no está disponible para el turno (por
+   * ejemplo, `captureLead` en un flujo comercial corregido), la llamada se
+   * omite: el escenario mide la decisión del agente, no fuerza la herramienta.
+   */
+  llmTool?: { name: string; input: Record<string, unknown> };
   knowledge?: unknown;
 }
 
@@ -498,6 +514,8 @@ export interface TurnResult {
   assistantToolCalls: unknown[];
   payments: number;
   quotes: number;
+  /** Leads acumulados en la conversación tras el turno. */
+  leads: number;
   /** Snapshot after the turn; empty when the turn skipped before state init. */
   pendingKind: string | null;
   pendingOfferId: string | null;
@@ -543,14 +561,36 @@ export async function runScenarioTurn(
   if (options.understanding) harnessState.understandingQueue.push(options.understanding);
   // In live mode there is no scripted queue: the real model does the work.
   if (options.llmReply !== undefined && process.env.EVAL_MODE !== "live") {
-    harnessState.llmQueue.push({
-      text: options.llmReply,
-      inputTokens: 1,
-      outputTokens: 1,
-      cachedTokens: 0,
-      toolCallCount: 0,
-      toolCallsMade: [],
-    });
+    const replyText = options.llmReply;
+    if (options.llmTool) {
+      const toolSpec = options.llmTool;
+      harnessState.llmQueue.push(async (args: any) => {
+        const toolCallsMade: Array<{ toolName: string; input: unknown }> = [];
+        const selected = args?.tools?.[toolSpec.name];
+        if (typeof selected?.execute === "function") {
+          args.onToolStart?.(toolSpec.name,toolSpec.input);
+          await selected.execute(toolSpec.input);
+          toolCallsMade.push({ toolName: toolSpec.name, input: toolSpec.input });
+        }
+        return {
+          text: replyText,
+          inputTokens: 1,
+          outputTokens: 1,
+          cachedTokens: 0,
+          toolCallCount: toolCallsMade.length,
+          toolCallsMade,
+        };
+      });
+    } else {
+      harnessState.llmQueue.push({
+        text: replyText,
+        inputTokens: 1,
+        outputTokens: 1,
+        cachedTokens: 0,
+        toolCallCount: 0,
+        toolCallsMade: [],
+      });
+    }
   }
 
   scenario.agent.setState({
@@ -592,6 +632,10 @@ export async function runScenarioTurn(
     "SELECT id,category,status FROM tickets WHERE conversation_id=?",
     [scenario.conversationId],
   );
+  const leadCount = await scenario.db.first<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM leads WHERE conversation_id=?",
+    [scenario.conversationId],
+  );
   const state = await readConversationState(scenario.db, scenario.conversationId);
 
   return {
@@ -606,6 +650,7 @@ export async function runScenarioTurn(
     assistantToolCalls,
     payments: payments?.n ?? 0,
     quotes: quotes?.n ?? 0,
+    leads: leadCount?.n ?? 0,
     pendingKind: state?.pending?.kind ?? null,
     pendingOfferId: state?.pending?.offerId ?? null,
     owner: state?.owner?.kind ?? null,

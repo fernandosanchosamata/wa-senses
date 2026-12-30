@@ -9,12 +9,21 @@ function replay(payments: number[]): ScenarioRun {
     finalOwner: null, finalPendingKind: null,
     turns: payments.map((count, index) => ({
       index, userText: "prueba", payments: count,
-      reply: index === 10 ? "¿Podemos contactarte por WhatsApp?" : index === 11 ? "Tus datos quedaron completos." : "ok",
+      reply: index === 8
+        ? "Entiendo, buscas una opción más económica. Dentro de la Consulta o sesión regular (presencial), esta es la opción de menor precio: cuesta S/ 80.00 en lugar de S/ 90.00 de la primera opción que te presenté. Puedes dar un adelanto de S/ 8.00 y el saldo sería S/ 72.00."
+        : index === 10 ? "¿Podemos contactarte por WhatsApp?" : index === 11 ? "Tus datos quedaron completos." : "ok",
       tickets: [], quotes: index < 8 ? [] : [{ id: "q", offerId: "consulta-junior", offerVersion: 1, status: "presented" }],
-      pendingKind: index === 10 ? "contact" : null, pendingOfferId: null, intent: null, accepted: [], replyRoute: null,
+      pendingKind: index === 1 ? "recipient" : index === 10 ? "contact" : null, pendingOfferId: null, intent: null, accepted: [], replyRoute: null,
     })),
   };
 }
+
+it("rechaza el replay si no identifica al destinatario en el segundo turno",()=>{
+  const run = replay([...Array(9).fill(0),1,1,1]);
+  run.turns[1].pendingKind = "choice";
+  expect(scenarioById("incidente-1-replay")!.asserts.map(check=>check(run)).filter(result=>!result.ok))
+    .toEqual([expect.objectContaining({name:expect.stringContaining("destinatario")})]);
+});
 
 it("rechaza pagos anticipados, omitidos, tardíos o duplicados", () => {
   const checks = scenarioById("incidente-1-replay")!.asserts;

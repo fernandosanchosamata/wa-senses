@@ -26,7 +26,9 @@ const regularConsultationPurpose=(subject?:string)=>`Es un espacio para conversa
 const advanceDoesNotConfirm='El adelanto no confirma la cita: el equipo coordina el día y la hora.';
 
 export interface QuoteReplyContext {
+  topic?:import('./care-context').CareContext['topic'];
   lowerPriceAlternative?:boolean;
+  initialPriceMinor?:number;
   firstAttention?:boolean;
   visit?:'new'|'returning';
   unsure?:boolean;
@@ -69,8 +71,9 @@ export function commercialToolReply(name:string,value:unknown,context?:QuoteRepl
   if(r.error==='audience_excluded')return 'Esta opción no corresponde al público o la edad indicados. Podemos revisar otra opción del catálogo.';
   if(name==='submitPaymentReceipt'&&r.receiptId){
     if(Array.isArray(r.issues)&&r.issues.includes('recipient_mismatch'))return 'Gracias por enviar la captura 💙. El nombre del destinatario que se alcanza a leer no coincide con el titular configurado para el pago. Revisa que sea el comprobante correcto. Nuestro equipo deberá revisar esta diferencia; el pago y la cita aún no están confirmados. No realices otro pago para corregirlo sin consultar antes al equipo.';
-    return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nUna vez validado, nos pondremos en contacto contigo tan pronto haya un psicólogo disponible para coordinar el día y la hora de tu cita. 🗓️\n\nTe enviaremos la confirmación de tu cita cuando el horario esté acordado y registrado. 😊';
+    return '¡Gracias por enviarnos tu comprobante! 💙 Lo recibimos y quedó guardado para que nuestro equipo revise el pago.\n\nDespués de la revisión, el siguiente paso es coordinar el día y la hora con el equipo según disponibilidad. Tu cita aún no está confirmada.';
   }
+  if(name==='getPaymentStatus'&&r.error==='payment_not_found')return 'No encuentro ese pago en esta conversación. Si ya pagaste, no vuelvas a hacerlo. Puedes pedir que nuestro equipo lo revise.';
   if(r.error==='payment_instructions_missing')return 'Todavía no tengo configurados los datos oficiales para el pago. Nuestro equipo debe confirmarlos antes de que puedas hacer el adelanto. No hay una cita confirmada.';
   if(r.error==='explicit_acceptance_required')return 'No pude registrar la aceptación de la propuesta. No se generó una solicitud de pago.';
   if(r.error==='quote_not_available'||r.error==='quote_changed')return 'Necesito presentarte una propuesta actualizada antes de solicitar el adelanto. La anterior venció o sus datos cambiaron. ¿Qué servicio quieres revisar?';
@@ -79,11 +82,25 @@ export function commercialToolReply(name:string,value:unknown,context?:QuoteRepl
     const modality=typeof r.modality==='string'&&r.modality.trim()?r.modality.trim().toLowerCase():'';
     if(context?.lowerPriceAlternative){
       const audience=context.patientSubject&&context.patientSubject!=='self'?` para ${patientReference(context.patientSubject).person}`:'';
-      return publicCommercialText(`Entiendo, buscas una opción más económica 💙. Revisé nuestras tarifas y encontré esta alternativa: ${r.name}${modality?` (${modality})`:''} por ${money(r.priceMinor)}. También puede servir como primera atención${audience}. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}. ${advanceDoesNotConfirm}`);
+      const format=modality?` (${modality})`:'';
+      const isRegular=normalizedName(String(r.name))==='consulta o sesion regular';
+      const comparison=isRegular
+        ? context.initialPriceMinor&&context.initialPriceMinor>r.priceMinor
+          ? ` Dentro de la ${r.name}${format}, esta es la opción de menor precio: cuesta ${money(r.priceMinor)} en lugar de ${money(context.initialPriceMinor)} de la primera opción que te presenté.`
+          : ` Dentro de la ${r.name}${format}, esta es la opción de menor precio.`
+        : ' Es una alternativa de menor precio.';
+      return publicCommercialText(`Entiendo, buscas una opción más económica 💙.${comparison} También puede servir como primera atención${audience}. Puedes dar un adelanto de ${money(r.advanceMinor)} y el saldo sería ${money(r.balanceMinor)}. ${advanceDoesNotConfirm}`);
     }
     if(context?.firstAttention&&normalizedName(String(r.name))==='consulta o sesion regular'){
+      const purpose=context.topic==='anger'&&context.patientSubject==='self'
+        ? 'Puedes contarle al psicólogo lo que te preocupa sobre el enojo y recibir orientación sobre los siguientes pasos.'
+        : regularConsultationPurpose(context.patientSubject);
+      if(context.visit==='returning'){
+        const sentence=purpose.charAt(0).toLowerCase()+purpose.slice(1);
+        return publicCommercialText(`${r.name}${modality?` (${modality})`:''} ${sentence}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
+      }
       const connection=context.visit==='new'?`Perfecto. Como sería ${patientReference(context.patientSubject).first}, `:context.unsure?'Perfecto. Para orientarte, ':'Perfecto. ';
-      return publicCommercialText(`${connection}una opción para comenzar es la ${r.name}${modality?`, ${modality}`:''}.\n\n${regularConsultationPurpose(context.patientSubject)}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
+      return publicCommercialText(`${connection}una opción para comenzar es la ${r.name}${modality?`, ${modality}`:''}.\n\n${purpose}\n\nTiene un valor de ${money(r.priceMinor)}. El adelanto es de ${money(r.advanceMinor)} y el saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda sobre la sesión? 😊`);
     }
     return publicCommercialText(`${r.name}${modality?` (${modality})`:''} cuesta ${money(r.priceMinor)} 💙. Puedes dar un adelanto de ${money(r.advanceMinor)} y quedaría un saldo de ${money(r.balanceMinor)}. ${advanceDoesNotConfirm} ¿Tienes alguna duda? 😊`);
   }

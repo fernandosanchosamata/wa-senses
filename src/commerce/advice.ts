@@ -6,6 +6,32 @@ import type { ConversationUnderstanding } from './understanding';
 import { readConversationState, saveConversationAdvice, stateFromMetadata } from './conversation-state';
 
 export const normalize = (s:string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+/**
+ * Frequent misspellings of service names ("session", "evaluacoion") hide the
+ * service from the classifier. Only the internal copy is normalized; the
+ * customer's text is never rewritten.
+ */
+export function normalizeServiceTypos(text:string):string {
+  return normalize(text)
+    .replace(/\bse[cs]{1,2}ion(es)?\b/g,'sesion$1')
+    .replace(/\bevalu\w*on(es)?\b/g,'evaluacion$1');
+}
+const priorServiceLabels:Array<[RegExp,string]>=[
+  [/\bevaluacion psicopedagogica\b/,'la evaluación psicopedagógica'],
+  [/\bpsicopedagog\w*/,'la evaluación psicopedagógica'],
+  [/\bevaluacion\b/,'la evaluación'],
+  [/\b(?:terapia|sesion|consulta) (?:de )?lenguaje\b|\blenguaje\b/,'la terapia de lenguaje'],
+  [/\b(?:terapia|sesion|consulta) (?:de )?pareja\b/,'la terapia de pareja'],
+  [/\b(?:terapia|sesion|consulta) (?:de )?familiar\b/,'la terapia familiar'],
+  [/\bpaquetes?\b/,'el paquete'],
+  [/\bcertificados?\b/,'el certificado'],
+  [/\binformes?\b/,'el informe'],
+];
+/** The previous service a returning patient mentions, already inflected for a question. */
+export function priorServiceMention(text:string):string|undefined {
+  const s=normalizeServiceTypos(text);
+  for(const [pattern,label] of priorServiceLabels)if(pattern.test(s))return label;
+}
 /** Collapse repeated letters so "sii", "siiii" or "nooo" match their base answer. */
 const collapseRepeats = (s:string) => s.replace(/(.)\1{1,}/g,'$1');
 const compactAnswer = (text:string) => collapseRepeats(normalize(text).replace(/[.!?¿¡,;:]/g,'').replace(/\s+/g,' ').trim());
@@ -20,7 +46,7 @@ export const shortAnswerKind=(text:string):'yes'|'no'|undefined=>{
 };
 export const regular = (o:Pick<Offer,'name'>) => normalize(o.name)==='consulta o sesion regular';
 export const askDoubtPrompt='Claro 😊. ¿Qué te gustaría aclarar?';
-export const doubtsClearedPrompt='Perfecto 💙. Si más adelante surge otra duda, puedes escribirme por aquí.';
+export const doubtsClearedPrompt='¿Quieres que te explique cómo continuar con la reserva y hacer el adelanto?';
 const undecidedPriceConcern=/\b(?:lo (?:voy a )?pensar[eé]?|lo pensare|me lo (?:voy a )?pensare|tengo que pensarlo|necesito pensarlo|dejame pensarlo|lo (?:voy a )?consultar[eé]?|lo consultare)\b/;
 export function explicitPriceConcern(text:string):boolean {
  const s=normalize(text);
@@ -83,12 +109,26 @@ export function subjectIn(s:string):string|undefined {
 }
 export const explicitlyExternalVisit = (text:string) =>
   /\b(?:otro centro|otro consultorio|otra clinica|fuera de senses|en otro lugar)\b/.test(normalize(text));
+/** Declaración de atención en otro centro, sin pregunta ni referencia a otro paciente. */
+export function externalCareStatement(text:string):boolean {
+  const normalized=normalize(text);
+  return explicitlyExternalVisit(text) &&
+    /\b(?:atendi\w*|recibi\w*|evaluaron|terapia|consulta|sesion|fui|fue|vengo|era|referia)\b/.test(normalized) &&
+    !isConcreteQuestion(text);
+}
+export function externalCareAboutContact(text:string, patientSubject?:string):boolean {
+  const normalized=normalize(text);
+  return !!patientSubject && patientSubject!=='self' &&
+    /\b(?:yo|me atendi|recibi|vengo de|fui)\b/.test(normalized) &&
+    !/\b(?:fue|recibio|se atendio)\b/.test(normalized);
+}
 export function visitAnswer(text:string):Advice['visit'] {
  const literal=normalize(text);
  // The caller must have asked about SENSES. Do not infer continuity from external care.
  if (/[?¿]/.test(text) || explicitlyExternalVisit(literal)) return;
  if (/^ya (?:te dije que )?(?:si )?(?:recibio|recibi|recibimos) (?:una\b|atencion\b|terapia\b|una sesion\b|el mes pasado\b)/.test(literal)) return 'returning';
  const s=compactAnswer(text);
+ if(/^(?:es para (?:el|ella) )?es (?:su |la )?primera vez que (?:va|voy|asiste|asisto) a (?:terapia|consulta)$/.test(s))return 'new';
  if(/^(?:(?:es|seria) )?(?:(?:mi|su|la) )?(?:primera|priemra)(?: vez| consulta| atencion)?$/.test(s)||/^(?:no|nunca|no nunca|jamas|todavia no|aun no|aun no he ido)$/.test(s))return 'new';
  if(/^(?:si|si ya|ya me atendi|ya recib[ií] atencion|ya fui|ya he ido|ya recibio atencion|si claro|claro|por supuesto|sip)$/.test(s))return 'returning';
 }
@@ -154,8 +194,7 @@ export async function bindPendingAnswer(db:Db,id:string,text:string,state:Advice
  let changed=false;
  const external=explicitlyExternalVisit(text)&&
    (/\b(?:atendi\w*|recibi\w*|evaluaron|terapia|consulta|sesion|fui|fue|vengo|era|referia)\b/.test(normalized)||!!previous&&asksVisit(previous.content));
- const aboutContact=state.patientSubject&&state.patientSubject!=='self'&&
-   /\b(?:yo|me atendi|recibi|vengo de|fui)\b/.test(normalized)&&! /\b(?:fue|recibio|se atendio)\b/.test(normalized);
+ const aboutContact=externalCareAboutContact(text,state.patientSubject);
  const correction=/\b(?:en realidad|me referia|no era|no fue|me equivoque)\b/.test(normalized);
  if(external&&!aboutContact&&!isConcreteQuestion(text)){
   state.externalCare=true;
@@ -217,15 +256,18 @@ export async function recipientStep(db:Db,id:string,state:Advice):Promise<{quest
 }
 
 /** Advance only a request for care or an answer to a pending commercial question. */
-export async function firstAttentionStep(db:Db,id:string,text:string,state:Advice,understanding?:ConversationUnderstanding):Promise<{question?:string;query?:string;reason:string}|null>{
+export async function firstAttentionStep(db:Db,id:string,text:string,state:Advice,understanding?:ConversationUnderstanding):Promise<{question?:string;query?:string;reason:string;priorService?:string}|null>{
  const s=normalize(text);
  if(state.declined)return null;
  if(state.visit==='returning'){
   const canonical=await readConversationState(db,id);
-  if(canonical?.owner.kind==='team'||canonical?.proposal||/\b(?:paquete|pareja|familiar|evaluacion|lenguaje)\b/.test(s))return null;
+  const returning=normalizeServiceTypos(text);
+  const requested=returning.replace(/\b(?:tuvo|tomo|recibio|hizo) (?:una|1) sesion de evaluacion\b/g,'');
+  const priorService=priorServiceMention(text);
+  if(canonical?.owner.kind==='team'||canonical?.proposal||/\b(?:paquete|pareja|familiar|evaluacion|lenguaje)\b/.test(requested))return null;
   if(!isConcreteQuestion(text)||/\b(?:precio|costo|tarifa|cuanto cuesta)\b/.test(s)){
-    if(/\b(?:retomar|continuar|atendi\w*|recibi\w*|sesion|consulta|precio|costo|tarifa|cuanto cuesta|cita)\b/.test(s)||understanding?.answeredField==='visit'||canonical?.pending?.kind==='visit')
-      return {query:'consulta o sesion regular',reason:'returning_consultation'};
+    if(/\b(?:retomar|continuar|atendi\w*|recibi\w*|sesion|consulta|precio|costo|tarifa|cuanto cuesta|cita)\b/.test(returning)||understanding?.answeredField==='visit'||canonical?.pending?.kind==='visit')
+      return {query:'consulta o sesion regular',reason:'returning_consultation',priorService};
   }
   return null;
  }
@@ -303,6 +345,7 @@ export async function observeAdvice(db:Db,id:string,text:string):Promise<Advice>
     delete state.visit;delete state.externalCare;delete state.callbackTicketId;delete state.age;delete state.audience;delete state.understoodOfferId;delete state.understandingOfferId;delete state.juniorRequested;delete state.specializationRequested;delete state.unsure;
   }
   if(subject)state.patientSubject=subject;
+ if(externalCareStatement(text)&&!externalCareAboutContact(text,state.patientSubject))state.externalCare=true;
  const canonical=await readConversationState(db,id);
  const recoveredVisit=!state.visit&&!canonical?.patientChangedMessageId?await recoverVisit(db,id):undefined;
   if(recoveredVisit)state.visit=recoveredVisit;

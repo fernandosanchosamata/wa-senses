@@ -67,6 +67,7 @@ import { retryNotice } from "../notifications/retry";
 import { SettingsRepo, SETTING_KEYS, type SettingKey } from "../db/settings";
 import { CONTROLS, levelToValue } from "./control-levels";
 import { systemPromptFromEnv } from "../system-prompt";
+import { parseHours } from "../commerce/hours";
 import { renderBusinessContext } from "../businessContext";
 import { DEFAULT_LOGO_DATA_URL } from "./brand";
 import { commerceAdmin } from "./commerce-routes";
@@ -145,6 +146,7 @@ adminApp.get("/kb", async (c) =>
     await renderKbList(c.env, {
       saved: c.req.query("saved") === "1",
       contextSaved: c.req.query("context_saved") === "1",
+      hoursSaved: c.req.query("hours_saved") === "1",
       deleted: c.req.query("deleted") === "1",
       reindexed: c.req.query("reindexed") ?? undefined,
     }),
@@ -153,15 +155,25 @@ adminApp.get("/kb", async (c) =>
 
 adminApp.get("/kb/new", (c) => c.html(renderKbEditor(null, c.env, c.req.header('HX-Request') === 'true')));
 
+adminApp.post("/kb/hours", async c=>{
+  const origin=c.req.header("Origin");
+  if(origin&&origin!==new URL(c.req.url).origin)return c.text("Origen no permitido",403);
+  let hours;
+  try{hours=parseHours(await c.req.formData());}
+  catch(error){return c.text((error instanceof Error?error.message:"Horario inválido")+' Vuelve atrás para corregirlo. No se guardaron cambios.',400);}
+  await new SettingsRepo(new Db(c.env.DB)).set(SETTING_KEYS.hours,JSON.stringify(hours));
+  return c.redirect("/admin/kb?hours_saved=1#hours",303);
+});
+
 adminApp.post("/kb/context", async (c) => {
   const origin = c.req.header("Origin");
   if (origin && origin !== new URL(c.req.url).origin) return c.text("Origen no permitido", 403);
   const form = await c.req.formData();
-  if (!form.has(SETTING_KEYS.businessContext)) return c.text("Falta el contexto del negocio", 400);
+  if (!form.has(SETTING_KEYS.businessContext)) return c.text("Falta el perfil del negocio", 400);
   await new SettingsRepo(new Db(c.env.DB)).set(
     SETTING_KEYS.businessContext, String(form.get(SETTING_KEYS.businessContext)).trim(),
   );
-  if(c.req.header('HX-Request')==='true')return c.html('<span style="display:inline-block;padding:10px 14px;border-radius:8px;background:#ecfdf5;border:1px solid #86efac;color:#166534">✓ Contexto esencial guardado.</span>');
+  if(c.req.header('HX-Request')==='true')return c.html('<span style="display:inline-block;padding:10px 14px;border-radius:8px;background:#ecfdf5;border:1px solid #86efac;color:#166534">✓ Perfil del negocio guardado.</span>');
   return c.redirect("/admin/kb?context_saved=1#business-context");
 });
 

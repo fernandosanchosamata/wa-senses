@@ -25,7 +25,7 @@ export async function continuityTurn(env:Env,id:string,state:ConversationState,t
   if(state.owner.kind==='team' && state.owner.ticketId &&
     /^(?:es por |tengo )?(?:un )?problema con (?:un|el|mi) pago[.! ]*$/.test(s) &&
     await db.first("SELECT id FROM tickets WHERE id=? AND conversation_id=? AND status!='resolved'",[state.owner.ticketId,id])){
-    return {status:'ticket_open',reply:'Gracias por aclararlo. Tu solicitud de atención humana ya está registrada. El equipo podrá revisar el problema con el pago.'};
+    return {status:'ticket_open',reply:'Gracias por aclararlo. Entiendo que necesitas ayuda con un pago. ¿Qué ocurrió?'};
   }
   const pending=state.pending?.patientId===state.patient.id?state.pending:undefined;
   const previous=pending?await db.first<{created_at:number}>('SELECT created_at FROM messages WHERE id=? AND conversation_id=?',[pending.messageId,id]):null;
@@ -36,6 +36,10 @@ export async function continuityTurn(env:Env,id:string,state:ConversationState,t
   if(canHandoff&&(phone||kind==='continuity_choice'&&/^(?:la |una )?llamada[.! ]*$/.test(s)))request='call';
   if(!request&&kind==='continuity_choice'){
     if(short==='yes')return {status:'continuity_choice',reply:'¿Prefieres tomar la sesión regular por aquí o solicitar una llamada personalizada? 😊'};
+    if(/^(?:si[, ]+)?(?:continuo|continuamos|sigamos|sigo|prefiero|quiero seguir|quiero continuar|seguir|continuar)?\s*por (?:aqui|chat|este medio|whatsapp)[.! ]*$/.test(s)
+       && state.owner.kind==='bot' && state.proposal && pending?.quoteId===state.proposal.id){
+      return {status:'chat_explanation',reply:'Seguimos por aquí 😊. El equipo coordina contigo la fecha y la hora para retomar la atención. ¿Te explico cómo hacer el adelanto?'};
+    }
     const choosesSession=s.split(/[,;]|\bpero\b/g).some(part=>
       /^(?:(?:prefiero |quiero |elijo )?(?:(?:contratar|tomar) )?(?:la |una )?(?:sesion|consulta)(?: regular)?|por aqui|quiero pagar)[.! ]*$/.test(part.trim()));
     if(short==='no'||declinesCallback(text)||choosesSession){

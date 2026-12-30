@@ -7,7 +7,7 @@ it('una modalidad vigente solo respalda la modalidad, no el horario ni las pregu
   expect(missingInformationReply('¿Es presencial?',true)).toBeUndefined();
   expect(missingInformationReply('¿Es presencial?',false)).toContain('No puedo confirmar la modalidad');
   expect(missingInformationReply('¿Atienden los sábados?',true)).toContain('horario');
-  expect(missingInformationReply('¿Qué me preguntarán en la sesión?',true)).toContain('detalles');
+  expect(missingInformationReply('¿Qué me preguntarán en la sesión?',true)).toContain('qué te preguntarán');
   expect(missingInformationReply('¿Cuánto cuesta?',false)).toBeUndefined();
 });
 

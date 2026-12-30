@@ -45,7 +45,7 @@ const result = spawnSync(
         cloudflare ? { EVAL_FREE: "0", EVAL_GROQ: "0", EVAL_CLOUDFLARE: "1",
           EVAL_JUDGE: "cloudflare", EVAL_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
           LLM_FALLBACK_PROVIDER: "none" } :
-        { EVAL_FREE: "0", EVAL_GROQ: "0", EVAL_CLOUDFLARE: "0" }) },
+        { EVAL_SCENARIOS: process.argv.slice(3).filter(arg => arg !== "--").join(","), EVAL_FREE: "0", EVAL_GROQ: "0", EVAL_CLOUDFLARE: "0" }) },
   },
 );
 

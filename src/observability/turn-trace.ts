@@ -115,6 +115,12 @@ export class TurnTrace {
     if (input.messageCount !== undefined) this.stage('ingest', { count: input.messageCount, channel: this.channel });
   }
 
+  private readonly executed: string[] = [];
+
+  tool(name: string): void {
+    this.executed.push(name);
+  }
+
   /** Merges structured data into a named stage. */
   stage(name: string, data: Record<string, unknown>): this {
     const current = this.stages[name];
@@ -152,19 +158,17 @@ export class TurnTrace {
       // the last message of the conversation would attribute an old reply to a
       // skipped/failed turn.
       const last = this.status === 'completed'
-        ? await db.first<{ content: string; tool_calls: string | null }>(
-            "SELECT content,tool_calls FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? ORDER BY created_at DESC,id DESC LIMIT 1",
+        ? await db.first<{ content: string }>(
+            "SELECT content FROM messages WHERE conversation_id=? AND role='assistant' AND created_at>=? ORDER BY created_at DESC,id DESC LIMIT 1",
             [this.conversationId, this.startedAt],
           )
         : null;
       if (last) {
-        let lastTool: string | null = null;
-        try {
-          const calls = JSON.parse(last.tool_calls ?? '[]') as Array<{ toolName?: string }>;
-          lastTool = calls.find(call => typeof call?.toolName === 'string')?.toolName ?? null;
-        } catch { lastTool = null; }
-        this.stage('reply', { chars: last.content.length, tool: lastTool });
-        this.outcome = this.outcome ?? (lastTool === 'quoteService' ? 'quote' : 'reply');
+        const reply = this.stages.reply as { route?: string; origin?: string } | undefined;
+        const origin = reply?.origin ?? (reply?.route === 'acceptance' ? 'acceptance'
+          : ['quote', 'catalog', 'registration'].includes(reply?.route ?? '') ? 'commercialReply' : 'policy');
+        this.stage('reply', { chars: last.content.length, origin });
+        this.outcome = this.outcome ?? (reply?.route === 'quote' ? 'quote' : 'reply');
       }
       const payload = {
         turnId: this.turnId,
@@ -172,6 +176,7 @@ export class TurnTrace {
         status: this.status,
         outcome: this.outcome,
         durationMs: Date.now() - this.startedAt,
+        toolsExecuted: this.executed,
         ...this.stages,
       };
       await db.run(
@@ -196,7 +201,8 @@ export class TurnTrace {
           this.meta.tokensOut ?? null,
           this.meta.tokensCached ?? null,
           this.error,
-          JSON.stringify(redactValue(payload)),
+          // This UUID is generated locally. A numeric prefix can resemble a phone.
+          JSON.stringify({ ...redactValue(payload) as Record<string, unknown>, turnId: this.turnId }),
         ],
       );
     } catch (error) {

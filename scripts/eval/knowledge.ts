@@ -20,9 +20,10 @@ export type Topic = keyof typeof sources;
 export const unknownReply = "No tengo información confirmada sobre esa consulta. El equipo puede orientarte.";
 
 export interface JudgeEvidence {
+  callbackPolicy?: string;
   status: "found" | "not_found" | "not_used";
   documents: Array<{id:string; text:string}>;
-  catalog: Array<{id:string; name:string; modality:string; description:string}>;
+  catalog: Array<{key:string; name:string; modality:string; description:string; sessions?:number|null; priceMinor?:number|null; advanceMinor?:number|null; audiences?:string; ageMin?:number|null; ageMax?:number|null}>;
 }
 
 export function evidence(topic: Topic, query: string, missing = false) {

@@ -1,6 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import type { Miniflare } from 'miniflare';
 import { createTestMiniflare } from '../helpers/miniflareSetup';
+import { ConversationsRepo } from '../../src/db/conversations';
+import { MessagesRepo } from '../../src/db/messages';
 import { Db } from '../../src/db/client';
 import { createTurnTrace, redactValue, traceEnabled, TurnTrace } from '../../src/observability/turn-trace';
 import type { Env } from '../../src/env';
@@ -52,6 +54,27 @@ describe('turn trace redaction', () => {
   });
 });
 
+describe('response attribution', () => {
+  it('keeps retrieval separate from the origin of a commercial reply', async () => {
+    const env = await testEnv();
+    const db = new Db(env.DB);
+    const conversation = await new ConversationsRepo(db).getOrCreate('zernio','trace-source');
+    const trace = new TurnTrace(env,{conversationId:conversation.id});
+    trace.tool('searchKb');
+    trace.tool('quoteService');
+    trace.stage('reply',{route:'commercialReply',origin:'commercialReply'});
+    await new MessagesRepo(db).append(conversation.id,'assistant','Respuesta comercial',{
+      toolCalls:[{toolName:'searchKb',automatic:true},{toolName:'quoteService'}],
+    });
+    await trace.finish();
+    const row = await db.first<{trace:string}>('SELECT trace FROM turn_traces WHERE turn_id=?',[trace.turnId]);
+    const data = JSON.parse(row!.trace);
+    expect(data.toolsExecuted).toEqual(['searchKb','quoteService']);
+    expect(data.reply).toMatchObject({origin:'commercialReply',chars:'Respuesta comercial'.length});
+    expect(data.reply.tool).toBeUndefined();
+  });
+});
+
 describe('trace toggles', () => {
   it('is enabled by default and honours off/sampling', () => {
     expect(traceEnabled({} as Env)).toBe(true);
@@ -69,6 +92,8 @@ describe('TurnTrace persistence', () => {
   it('writes a completed row with stages and no raw customer text', async () => {
     const env = await testEnv();
     const trace = new TurnTrace(env, { conversationId: 'conv-trace-1', channel: 'zernio', messageCount: 2 });
+    // A UUID prefix with only digits used to be redacted like a telephone.
+    Object.defineProperty(trace,'turnId',{value:'69493029-217b-4b98-905d-903dad5a99de'});
     trace.stage('interpret', { intent: 'care_request', action: 'none', rejected: [{ field: 'priceConcern', reason: 'evidence_not_literal' }] });
     trace.stage('policy', { plan: 'inform', reason: 'information' });
     trace.metaInfo({ modelInterpret: 'test-model', tokensIn: 120, tokensOut: 30 });

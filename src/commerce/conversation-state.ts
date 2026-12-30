@@ -2,11 +2,14 @@ import { Db } from '../db/client';
 import type { Advice } from './advice';
 import type { Registration } from './registration';
 import type { ConversationUnderstanding } from './understanding';
-import { pendingQuestionKind, type PendingKind } from './acceptance';
+import { paymentAcceptanceQuestion, pendingQuestionKind, type PendingKind } from './acceptance';
 
 export interface PendingQuestion {
   kind: PendingKind | 'identity' | 'relationship' | 'service_scope' | 'continuity_choice' | 'callback_phone';
   purpose: 'collect' | 'explain' | 'accept' | 'choose';
+  paymentConfirmation?: boolean;
+  offeredExplanation?: boolean;
+  requestedTime?: boolean;
   messageId: string;
   patientId: string;
   quoteId?: string;
@@ -17,7 +20,7 @@ export interface ConversationState {
   version: 1;
   revision: number;
   episodeId: string;
-  patient: { id: string; subject?: string; name?: string; givenName?: string };
+  patient: { id: string; subject?: string; name?: string; givenName?: string; preferredTime?: { value:string; messageId:string } };
   contact: { name?: string; givenName?: string; phone?: string; confirmed?: boolean };
   recommendation: Advice;
   registration?: Registration;
@@ -147,6 +150,11 @@ export async function beginConversationTurn(db: Db, id: string, messageId: strin
     state.lastUserMessageId = messageId;
     state.owner=ticket?{kind:'team',ticketId:ticket.id}:{kind:'bot'};
     if (changed) resetPatient(state, nextSubject!, messageId, quotes.map(q => q.id));
+    // Keep only a bounded time expression for this patient, never the full message.
+    if(state.pending?.requestedTime && state.pending.patientId===state.patient.id){
+      const time=normalize(text).trim().match(/^(?:(?:a partir de|desde|despues de|a) (?:las? )?)?((?:[01]?\d|2[0-3])(?::[0-5]\d)?(?:\s*(?:[ap]\.?\s*m\.?|de la (?:manana|tarde|noche)))?)[.! ]*$/);
+      if(time&&/[:apm]|^1[3-9]|^2[0-3]/.test(time[1]))state.patient.preferredTime={value:time[1],messageId};
+    }
   }, { messageId });
 }
 function resetPatient(state: ConversationState, subject: string, messageId: string, quotes: string[]) {
@@ -207,11 +215,13 @@ export async function bindConversationProposal(db: Db, id: string, quoteId: stri
 }
 function setPending(state: ConversationState, messageId: string, text: string, calls: unknown[] = []) {
   const diagnostics = calls as Array<{ toolName?: string; status?: string }>;
+  const previousPending = state.pending;
   let kind: PendingQuestion['kind'] = pendingQuestionKind(text);
   // A short reply to a factual answer without a closing question is not consent to an older quote.
   if(kind==='none' && state.proposal && diagnostics.some(c=>c.toolName==='conversationPolicy' && c.status==='information_first'))kind='information';
   const registration = state.registration?.pending;
-  if (diagnostics.some(c => c.toolName === 'commercialRegistration'||c.toolName==='acceptQuote') && registration && text.includes('?')) {
+  const keptField=diagnostics.some(c=>c.toolName==='commercialRegistration'&&c.status==='preserve_pending');
+  if (registration && (keptField || text.includes('?') && diagnostics.some(c => c.toolName === 'commercialRegistration'||c.toolName==='acceptQuote'||c.toolName==='submitPaymentReceipt'))) {
     kind = registration==='patientName'||registration==='patientSurname'||registration==='contactName'||registration==='contactSurname' ? 'identity' : registration === 'otherContact' ? 'contact' : registration;
   }
   const sequence = diagnostics.find(c => c.toolName === 'commercialSequence');
@@ -224,9 +234,34 @@ function setPending(state: ConversationState, messageId: string, text: string, c
   if(askingScope)kind='service_scope';
   const continuity=diagnostics.find(c=>c.toolName==='continuityContact')?.status;
   if(continuity==='continuity_choice'||continuity==='callback_phone'||continuity==='acceptance')kind=continuity;
-  state.pending = kind === 'none' ? undefined : { kind, purpose: kind === 'acceptance' ? 'accept' : kind === 'doubts' || kind === 'information' ? 'explain' : kind === 'choice' || kind === 'catalog' ? 'choose' : 'collect',
+  const paymentConfirmation=diagnostics.some(c=>c.toolName==='conversationPolicy'&&c.status==='confirm_advance');
+  if(continuity==='chat_explanation')kind='information';
+  if(paymentConfirmation)kind='acceptance';
+  if(diagnostics.some(c=>c.toolName==='conversationPolicy'&&['doubts_cleared','repair_doubts','explain_steps'].includes(c.status??'')))kind='information';
+  // The doubts-cleared offer can be the explicit payment confirmation itself;
+  // then a "sí" answers that question and must not become a second confirmation.
+  if(kind==='information'&&state.proposal&&diagnostics.some(c=>c.toolName==='conversationPolicy'&&c.status==='doubts_cleared')&&paymentAcceptanceQuestion(text))kind='acceptance';
+  // A fallback or internal lead notice leaves no question, but it must not erase
+  // the payment acceptance that is still tied to the live proposal. It stays
+  // pending until the customer accepts, rejects or the proposal changes.
+  const leadNotice = diagnostics.some(c => c.toolName === 'captureLead');
+  const internalFallback = /no pude confirmar el envio|aun no he registrado|no pude registrar la aceptacion|necesito consultar o confirmar la tarifa/.test(normalize(text));
+  // A failed model attempt did not resolve the customer's service choice.
+  if(kind==='none' && previousPending?.kind==='continuity_choice' && previousPending.patientId===state.patient.id &&
+    previousPending.quoteId && state.proposal?.id===previousPending.quoteId &&
+    diagnostics.some(c=>c.toolName==='llmDiagnostic'&&'stage' in c&&c.stage==='attempt_failed'))return;
+  const preserveAcceptance = kind === 'none' && previousPending?.kind === 'acceptance' &&
+    previousPending.paymentConfirmation === true && !!state.proposal &&
+    state.proposal.id === previousPending.quoteId && state.proposal.patientId === state.patient.id &&
+    (leadNotice || internalFallback);
+  state.pending = preserveAcceptance ? { ...previousPending } : kind === 'none' ? undefined : { kind, purpose: kind === 'acceptance' ? 'accept' : kind === 'doubts' || kind === 'information' ? 'explain' : kind === 'choice' || kind === 'catalog' ? 'choose' : 'collect',
     messageId, patientId: state.patient.id, quoteId: state.proposal?.id };
   if(askingDoubt&&state.pending)state.pending.purpose='collect';
+  if(paymentConfirmation&&state.pending)state.pending.paymentConfirmation=true;
+  if(state.pending&&kind==='acceptance'&&paymentAcceptanceQuestion(text))state.pending.paymentConfirmation=true;
+  if(state.pending&&diagnostics.some(c=>c.toolName==='conversationPolicy'&&c.status==='request_time'))state.pending.requestedTime=true;
+  if(state.pending&&(continuity==='chat_explanation'||diagnostics.some(c=>c.toolName==='conversationPolicy'&&(c.status==='doubts_cleared'||c.status==='repair_doubts'))))
+    state.pending.offeredExplanation=true;
   if(askingScope&&state.pending){state.pending.purpose='choose';state.pending.offerId=state.recommendation.understandingOfferId;}
 }
 /** Records prepared output, not delivery. Delivery/outbox remains phase 7. */

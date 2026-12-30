@@ -6,6 +6,7 @@ import { ConversationsRepo } from '../../src/db/conversations';
 import { MessagesRepo } from '../../src/db/messages';
 import { saveAdvice } from '../../src/commerce/advice';
 import { registrationTurn } from '../../src/commerce/registration';
+import { ensureConversationState, updateConversationState } from '../../src/commerce/conversation-state';
 import type { Env } from '../../src/env';
 
 let mf:Awaited<ReturnType<typeof createTestMiniflare>>,env:Env,repo:CommerceRepo,conv:string;
@@ -143,5 +144,22 @@ describe('Registro administrativo — reutilización y correcciones',()=>{
     const reply=await registrationTurn(repo.db,conv,'Mejor después');
     expect(reply).toContain('completar los datos más adelante');
     expect(await savedState()).toMatchObject({declined:true});
+  });
+
+  it('ante un sí de seguimiento reconoce el adelanto pendiente y pide el nombre sin otra confirmación',async()=>{
+    const quoteId=await acceptedQuote();
+    await ensureConversationState(repo.db,conv);
+    await updateConversationState(repo.db,conv,s=>{
+      s.recommendation.patientSubject='hijo';
+      s.registration={quoteId,recipient:'other',pending:'patientName'};
+      s.proposal={id:quoteId,offerId:'test',patientId:s.patient.id};
+      s.pending={kind:'identity',purpose:'collect',messageId:'q-identity',patientId:s.patient.id,quoteId};
+    });
+    await new MessagesRepo(repo.db).append(conv,'user','si');
+    const reply=await registrationTurn(repo.db,conv,'si');
+    expect(reply).toContain('El adelanto de S/ 20.00 sigue pendiente');
+    expect(reply).toContain('nombre y apellido de tu hijo');
+    expect(reply).not.toContain('Ya tengo tu confirmación para continuar');
+    expect(await savedState()).toMatchObject({pending:'patientName',quoteId});
   });
 });

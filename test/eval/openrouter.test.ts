@@ -3,13 +3,15 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText } from "ai";
 import { EvalBudget } from "../../scripts/eval/budget";
 import { budgetFetch } from "../../scripts/eval/budget-fetch";
-import { judgeConfigured, judgeConversation, judgeModelId } from "../../scripts/eval/judge";
+import { judgeConfigured, judgeConversation, judgeModeFromEnv, judgeModelId } from "../../scripts/eval/judge";
 
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 
 describe("evaluación mediante OpenRouter", () => {
-  it("el SDK y el juez pasan por la reserva antes de enviar", async () => {
+  it.each([["openai/gpt-4.1-mini","haiku","anthropic/claude-haiku-4.5"],["openai/gpt-6-luna","haiku-5.5","anthropic/claude-haiku-5.5"]] as const)("reserva antes de enviar con %s y %s", async (agent,mode,judge) => {
+    expect(judgeModeFromEnv({EVAL_JUDGE:mode})).toBe(mode);
+    expect(judgeModelId(mode,"openrouter")).toBe(judge);
     const requests: any[] = [];
     const budget = new EvalBudget({ runId: "router-test" });
     const persist = vi.fn();
@@ -25,14 +27,15 @@ describe("evaluación mediante OpenRouter", () => {
     };
     globalThis.fetch = budgetFetch(budget, persist, send);
     const router = createOpenRouter({ apiKey: "test", fetch: globalThis.fetch });
-    await generateText({ model: router.chat("openai/gpt-4.1-mini"), prompt: "prueba", maxOutputTokens: 20 });
-    expect(judgeConfigured("haiku", { LLM_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test" })).toBe(true);
-    const verdict = await judgeConversation({ id: "x", title: "x", rubric: "claridad", replies: ["bien"], mode: "haiku" },
+    await generateText({ model: router.chat(agent), prompt: "prueba", maxOutputTokens: 20 });
+    expect(judgeConfigured(mode, { LLM_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test" })).toBe(true);
+    const verdict = await judgeConversation({ id: "x", title: "x", rubric: "claridad", replies: ["bien"], mode },
       { LLM_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test" });
     expect(verdict.passed).toBe(true);
     expect(requests.map(request => request.model)).toEqual([
-      "openai/gpt-4.1-mini", judgeModelId("haiku", "openrouter"),
+      agent, judge,
     ]);
+    if (mode === "haiku-5.5") expect(requests[1].response_format?.type).toBe("json_schema");
     expect(requests.every(request => request.provider.max_price.request === 0)).toBe(true);
   });
 

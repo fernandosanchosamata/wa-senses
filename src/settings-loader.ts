@@ -3,6 +3,7 @@ import type { Env } from "./env";
 import { Db } from "./db/client";
 import { SettingsRepo, SETTING_KEYS } from "./db/settings";
 import { systemPromptFromEnv } from "./system-prompt";
+import { hoursPrompt, legacyHours, resolveHours, type Hours } from "./commerce/hours";
 import { renderBusinessContext } from "./businessContext";
 import { getBufferMs } from "./config";
 import { getNiche } from "./niches";
@@ -15,6 +16,8 @@ export interface AgentConfig {
   sensesCommercial: boolean;
   identity: BusinessIdentity;
   systemPrompt: string;
+  hours?: Hours;
+  hoursSource?: "settings" | "business_context";
   bufferMs: number;
   maxChunks: number;
   interChunkDelayMs: number;
@@ -107,11 +110,13 @@ export async function resolveAgentConfig(env: Env, toolNames: string[]): Promise
   // the model never tries to call something that was turned off.
   const disabledTools = parseCsvList(get(SETTING_KEYS.disabledTools));
   const sensesCommercial = true; // Permanent SENSES commercial policy.
-  const enabledToolNames = toolNames.filter((n) => !disabledTools.includes(n) && !(sensesCommercial && n === 'scheduleAppointment'));
+  const enabledToolNames = toolNames.filter((n) => !disabledTools.includes(n) && !(sensesCommercial && (n === 'scheduleAppointment' || n === 'captureLead')));
 
+  const rawHours=get(SETTING_KEYS.hours);
+  const hours=resolveHours(rawHours,businessContext);
   let systemPrompt =
     systemPromptOverride ??
-    systemPromptFromEnv(env, enabledToolNames, businessContext, niche.playbook || undefined, {
+    systemPromptFromEnv(env, enabledToolNames, businessContext.replace(legacyHours,''), niche.playbook || undefined, {
       tone,
       extraEscalationKeywords: escalationKeywords,
       botName: identity.botName,
@@ -147,6 +152,7 @@ Las preguntas informativas sobre otros servicios siguen permitidas y no deben co
   systemPrompt+='\n<fuentes_del_servicio>Los campos vigentes del catálogo prevalecen para modalidad, sesiones, inclusiones contratadas, precio y adelanto. Si la modalidad ya indica Presencial, informa que la atención es presencial; no la presentes como pendiente de confirmación ni sugieras otra modalidad sin respaldo. La coordinación humana del profesional y horario no cambia la modalidad definida. Consulta catalogQuery cuando necesites datos de un servicio que aún no están disponibles en el turno. No reutilices como evidencia afirmaciones anteriores del asistente ni asumas que la duración de una consulta se aplica a otros servicios.</fuentes_del_servicio>';
   systemPrompt+=`\n<avance_comercial>El objetivo es facilitar la contratación y el adelanto cuando la persona desea avanzar, sin presionarla. No conviertas una solicitud ordinaria de servicios en una derivación para recopilar contactos. Primero aclara solo los datos indispensables, consulta catalogQuery y, cuando el servicio esté identificado, ejecuta quoteService y presenta servicio, modalidad, precio total, adelanto y saldo. Tras presentar la propuesta completa, cierra con una sola pregunta contextual; no repitas la invitación a pagar. Evita explicaciones burocráticas sobre aceptar el servicio y costo. Después de una aceptación expresa posterior, ejecuta acceptQuote y entrega sus instrucciones oficiales. Solicitar datos de contacto no reemplaza cotizar ni cobrar el adelanto. No prometas registrar interés o confirmar cuándo el equipo contactará sin una acción que lo respalde. Si el historial ya tomó ese desvío, retoma la necesidad actual sin tratar un sí a coordinación como aceptación de un precio no presentado. Para temas de pareja, aclara si asistirá una persona o ambos; no asumas atención conjunta. Si es individual, aplica la consulta regular; si es conjunta y solicita ese servicio, consulta Atención familiar y de pareja, sin imponer una consulta individual previa. La falta de horarios confirmados no impide informar ni cotizar un servicio con datos vigentes; no confirmes citas. Respeta las solicitudes explícitas de atención humana, seguridad y excepciones. La llamada de continuidad es opcional y no equivale a aceptar una propuesta. Nunca envíes datos de pago sin cotización y aceptación válidas ni inventes condiciones faltantes.</avance_comercial>`;
 
+  if(hours)systemPrompt+=hoursPrompt(hours);
   const bufferSecondsRaw = get(SETTING_KEYS.bufferSeconds);
   const bufferMs =
     bufferSecondsRaw !== undefined
@@ -175,6 +181,7 @@ Las preguntas informativas sobre otros servicios siguen permitidas y no deben co
   return {
     identity,
     systemPrompt,
+    hours, hoursSource: hours?(rawHours?"settings":"business_context"):undefined,
     bufferMs,
     maxChunks,
     interChunkDelayMs,

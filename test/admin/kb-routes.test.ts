@@ -53,11 +53,31 @@ beforeEach(async () => {
 });
 
 describe("KB tab", () => {
+  it("guarda turnos y excepciones sin indexar ni sobrescribir el contexto",async()=>{
+    const body=new URLSearchParams();
+    for(const mode of ["general","presencial","virtual"])for(let i=0;i<7;i++)body.set(mode+i,"");
+    body.set("general1","08:00-13:00, 14:00-20:00");
+    body.set("date","2026-12-25");body.set("mode","general");body.set("hours","cerrado");
+    const post=()=>adminApp.request("/kb/hours",{method:"POST",headers:FORM,body},env);
+    const settings=new SettingsRepo(new Db(env.DB));
+    await settings.set(SETTING_KEYS.businessContext,"Contexto existente");
+    expect((await post()).status).toBe(303);
+    const saved=await settings.get(SETTING_KEYS.hours);
+    expect(JSON.parse(saved!).week.general[1]).toBe(body.get("general1"));
+    expect(await settings.get(SETTING_KEYS.businessContext)).toBe("Contexto existente");
+    expect(kbUpsert).not.toHaveBeenCalled();
+    body.set("general1","13:00-08:00");
+    expect((await post()).status).toBe(400);
+    expect(await settings.get(SETTING_KEYS.hours)).toBe(saved);
+    const html=await (await adminApp.request("/kb?hours_saved=1",{headers:AUTH},env)).text();
+    expect(html).toContain("Horarios guardados");
+    expect(html).toContain("2026-12-25");
+  });
   it('saves context through HTMX with inline confirmation and no redirect',async()=>{
     const res=await adminApp.request('/kb/context',{method:'POST',headers:{...FORM,'HX-Request':'true'},body:new URLSearchParams({business_context:'Contexto sin recarga'})},env);
     expect(res.status).toBe(200);
     expect(res.headers.get('location')).toBeNull();
-    expect(await res.text()).toContain('Contexto esencial guardado');
+    expect(await res.text()).toContain('Perfil del negocio guardado');
     expect(await new SettingsRepo(new Db(env.DB)).get(SETTING_KEYS.businessContext)).toBe('Contexto sin recarga');
     const html=await (await adminApp.request('/kb',{headers:AUTH},env)).text();
     expect(html).toContain('hx-target="#context-save-status"');
@@ -107,7 +127,7 @@ describe("KB tab", () => {
     expect(await settings.get(SETTING_KEYS.systemPromptOverride)).toBe("Prompt manual existente");
     expect(kbUpsert).not.toHaveBeenCalled();
     const html = await (await adminApp.request("/kb", { headers: AUTH }, env)).text();
-    expect(html).toContain("Contexto esencial del negocio");
+    expect(html).toContain("Perfil del negocio");
     expect(html).toContain("Somos Senses.");
     expect(html).toContain("Tienes un prompt manual activo");
   });
@@ -149,7 +169,8 @@ describe("KB tab", () => {
       { method: "POST", headers: FORM, body: new URLSearchParams({ title: "", content: "" }) },
       env,
     );
-    expect(res.status).toBe(302);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Completa el título y el contenido");
     expect(await repo.list()).toHaveLength(0);
     expect(kbUpsert).not.toHaveBeenCalled();
   });

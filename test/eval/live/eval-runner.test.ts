@@ -25,7 +25,7 @@ const timeout = mode === "live" && (process.env.EVAL_FREE === "1" || process.env
 
 describe(`eval ${mode}`, () => {
   it(`corre la batería SENSES y publica el reporte (${mode})`, async () => {
-    const { gate } = await runEvalBatch({ mode, runId: process.env.EVAL_RUN_ID });
+    const { gate } = await runEvalBatch({ mode, scenarios: selected, runId: process.env.EVAL_RUN_ID });
     expect(gate.reasons).toEqual([]);
   }, timeout);
 });

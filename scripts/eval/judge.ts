@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { geminiModel, GEMINI_JUDGE, requireFreeProject } from "./gemini";
 import { FREE_JUDGE_MS, FALLBACK_MODEL, KILO_BASE, kiloOnly } from "./free-fallback";
 import {
@@ -17,7 +18,7 @@ import {
  * revisión mensual o un cambio de prompt (`EVAL_JUDGE=strong`).
  */
 
-export type JudgeMode = "gemini" | "haiku" | "strong" | "free" | "groq" | "cloudflare" | "off";
+export type JudgeMode = "haiku-5.5" | "gemini" | "haiku" | "strong" | "free" | "groq" | "cloudflare" | "off";
 
 export interface JudgeOutcome extends JudgeVerdict {
   model: string;
@@ -27,6 +28,7 @@ export interface JudgeOutcome extends JudgeVerdict {
 
 export function judgeModeFromEnv(env: Record<string, string | undefined>): JudgeMode {
   const value = (env.EVAL_JUDGE ?? "haiku").toLowerCase();
+  if (value === "haiku-5.5") return "haiku-5.5";
   if (value === "off" || value === "none") return "off";
   if (value === "gemini") return "gemini";
   if (value === "free") return "free";
@@ -37,6 +39,10 @@ export function judgeModeFromEnv(env: Record<string, string | undefined>): Judge
 }
 
 export function judgeModelId(mode: JudgeMode, provider = "anthropic"): string {
+  if (mode === "haiku-5.5") {
+    if (provider !== "openrouter") throw new Error("Haiku 5.5 requiere OpenRouter en este evaluador");
+    return "anthropic/claude-haiku-5.5";
+  }
   if (mode === "gemini") return GEMINI_JUDGE;
   if (mode === "free") return "nvidia/nemotron-3-ultra-550b-a55b:free";
   if (mode === "groq") return "openai/gpt-oss-120b";
@@ -73,7 +79,7 @@ export async function judgeConversation(input: {
   const apiKey = google ? env.GEMINI_API_KEY?.trim() : directKilo ? env.KILO_API_KEY?.trim() : useCloudflare ? env.CLOUDFLARE_API_TOKEN : useGroq ? env.GROQ_API_KEY : useOpenRouter ? env.OPENROUTER_API_KEY : env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error("Falta la clave del proveedor del juez");
   const modelId = directKilo ? FALLBACK_MODEL : judgeModelId(input.mode, useOpenRouter ? "openrouter" : "anthropic");
-  const { generateText } = await import("ai");
+  const { generateText, Output } = await import("ai");
   const model = google ? geminiModel(apiKey, GEMINI_JUDGE) : directKilo
     ? (await import("@ai-sdk/openai")).createOpenAI({ apiKey, baseURL: KILO_BASE, fetch: globalThis.fetch }).chat(modelId)
     : useCloudflare
@@ -93,12 +99,15 @@ export async function judgeConversation(input: {
   const result = await generateText({
     model,
     prompt: buildConversationJudgePrompt(input),
-    maxOutputTokens: google ? 2048 : input.mode === "free" || useGroq ? 1500 : 400,
+    ...(input.mode === "haiku-5.5" ? { output: Output.object({
+      schema: z.object({ passed: z.boolean(), reason: z.string().min(1) }),
+    }) } : {}),
+    maxOutputTokens: input.mode === "haiku-5.5" ? 4096 : google ? 2048 : input.mode === "free" || useGroq ? 1500 : 400,
     temperature: 0,
     maxRetries: 0,
-    abortSignal: AbortSignal.timeout(google ? 90_000 : input.mode === "free" ? FREE_JUDGE_MS : 30_000),
+    abortSignal: AbortSignal.timeout(google || input.mode === "haiku-5.5" ? 90_000 : input.mode === "free" ? FREE_JUDGE_MS : 30_000),
   });
-  const verdict = parseJudgeVerdict(result.text);
+  const verdict = input.mode === "haiku-5.5" ? result.output : parseJudgeVerdict(result.text);
   return {
     ...verdict,
     model: modelId,

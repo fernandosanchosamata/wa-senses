@@ -15,7 +15,10 @@ import {
   seedPresentedSeniorQuote,
   SENSES_OFFERS,
 } from "../../test/helpers/sensesScenario";
+import { SettingsRepo, SETTING_KEYS } from "../../src/db/settings";
+import { emptyHours, hoursPrompt } from "../../src/commerce/hours";
 import { saveAdvice } from "../../src/commerce/advice";
+import { publicDescription } from "../../src/commerce/public-offers";
 import {
   EvalBudget,
   capsFromEnv,
@@ -26,7 +29,7 @@ import {
 } from "./budget";
 import { diagnostics } from "./diagnostics";
 import { evidence } from "./knowledge";
-import { buildManifest } from "./manifest";
+import { buildManifest, sha256 } from "./manifest";
 import { budgetFetch, observedCost } from "./budget-fetch";
 import { GEMINI_BOT, GEMINI_JUDGE, geminiFetch, requireFreeProject, type GeminiUsage } from "./gemini";
 import { FALLBACK_MODEL, kiloOnly, freeFallbackFetch, type FreeFallbackEvent } from "./free-fallback";
@@ -130,7 +133,23 @@ function modelsFor(
   };
 }
 
+type Snapshot = { settings: Record<string,string>; offers: typeof SENSES_OFFERS };
+
+function pilotSnapshot(): Snapshot {
+  const snapshot: Snapshot = JSON.parse(readFileSync("eval-results/settings.local.json","utf8").replace(/^\uFEFF/,""));
+  if (!snapshot.settings.business_context || !snapshot.settings.custom_instructions || !snapshot.settings.commercial_payment_instructions)
+    throw new Error("Snapshot incompleto");
+  // Preserve replay IDs and use the actual prices and terms.
+  for (const fixture of SENSES_OFFERS) {
+    const matches = snapshot.offers.filter(o => o.name === fixture.name && o.category === fixture.category);
+    if (matches.length !== 1) throw new Error("Oferta ambigua o ausente: "+fixture.id);
+    matches[0].id = fixture.id;
+  }
+  return snapshot;
+}
+
 async function runScenario(input: {
+  snapshot?: Snapshot;
   scenario: EvalScenario;
   gemini?: GeminiUsage;
   mode: EvalMode;
@@ -149,8 +168,15 @@ async function runScenario(input: {
   const turns: ScenarioTurnReport[] = [];
   let initialQuoteId: string | undefined;
 
-  const sc = await createSensesScenario({ channelUserId: `eval::${scenario.id}` });
+  const sc = await createSensesScenario({ snapshot: input.snapshot, channelUserId: `eval::${scenario.id}` });
   try {
+    const hours = scenario.setup==="business-hours"?emptyHours():undefined;
+    if(hours){
+      hours.week.general.fill("08:00-13:00, 14:00-20:00",1,6);
+      hours.week.virtual[1]="10:00-12:00";
+      hours.exceptions["2026-12-25"]={general:"cerrado"};
+      await new SettingsRepo(sc.db).set(SETTING_KEYS.hours,JSON.stringify(hours));
+    }
     if (scenario.setup === "presented-senior") {
       // A quote needs the recipient and visit facts, exactly like R3 in Phase 5.2.
       await saveAdvice(sc.db, sc.conversationId, { patientSubject: "self", visit: "new" });
@@ -183,15 +209,42 @@ async function runScenario(input: {
         knowledge: source?.knowledge,
         understanding: mode === "critical" ? turn.understanding : undefined,
         llmReply: mode === "critical" ? turn.llmReply ?? source?.reply ?? SCRIPTED_REPLY : undefined,
+        llmTool: mode === "critical" ? turn.llmTool : undefined,
       });
 
+      const stored = await sc.db.first<{ complete:number; pending: string|null; matches: number; receipts: number; payments: number }>(
+        `SELECT json_extract(metadata,'$.commercialRegistration.pending') pending,
+          json_extract(metadata,'$.commercialRegistration.done') AND json_extract(metadata,'$.commercialRegistration.contactConfirmed') AS complete,
+          lower(json_extract(metadata,'$.commercialRegistration.patientName'))=lower(?) matches,
+          (SELECT count(*) FROM payment_receipts r JOIN commercial_payments p ON r.payment_id=p.id WHERE p.conversation_id=c.id AND r.conversation_id=c.id) receipts,
+          (SELECT count(*) FROM commercial_payments p WHERE p.conversation_id=c.id AND p.status='pending') payments
+         FROM conversations c WHERE c.id=?`, [turn.expectedPatient ?? null, sc.conversationId]);
+      if (["retorno-chat-explicar-adelanto","registro-propio-contacto"].includes(scenario.id)) {
+        const firstQuote = scenario.id==="registro-propio-contacto" ? 3 : 2;
+        if(index>firstQuote) assertions.push({
+          name:"sin recotizar ni repetir preguntas en T"+(index+1),
+          ok: !result.assistantToolCalls.some(call=>call && typeof call==="object" && "toolName" in call && call.toolName==="quoteService")
+            && !turns.some(t=>t.reply?.trim()===result.reply.trim()) && !/90[.,]00/.test(result.reply),
+        });
+        if(index===scenario.turns.length-1){
+          const lead=await sc.db.first<{total:number; confirmed:number}>(`SELECT count(*) total,
+            sum(CASE WHEN json_extract(l.metadata,'$.contact_confirmed')='true' AND l.contact IS NOT NULL
+              AND l.name=json_extract(c.metadata,'$.conversationState.registration.patientName')
+              AND json_extract(c.metadata,'$.conversationState.registration.done')=1 THEN 1 ELSE 0 END) confirmed
+            FROM leads l JOIN conversations c ON c.id=l.conversation_id WHERE c.id=?`,[sc.conversationId]);
+          assertions.push({name:"un lead y registro coherente", ok:lead?.total===1 && (firstQuote===2||lead.confirmed===1)});
+        }
+      }
       const observation: TurnObservation = {
+        registrationComplete: stored?.complete===1, registrationPending: stored?.pending, patientMatches: turn.expectedPatient ? stored?.matches===1 : undefined,
+        linkedReceipts: stored?.receipts, pendingPayments: stored?.payments,
         index,
         userText: turn.text,
         reply: result.reply,
         payments: result.payments,
         quotes: result.quoteRows,
         tickets: result.ticketRows,
+        leads: result.leads,
         pendingKind: result.pendingKind,
         pendingOfferId: result.pendingOfferId,
         intent: result.intent,
@@ -208,6 +261,7 @@ async function runScenario(input: {
       ).catch(() => null);
       const trace = previousTrace !== undefined && latest?.turn_id !== previousTrace?.turn_id ? latest : null;
       const report = turnReport(observation, run.turns.at(-1), initialQuoteId, trace?.trace);
+      report.interpreterModel = trace?.model_interpret ?? null;
       report.diagnostics = diagnostics(result);
       report.knowledgeSource = result.knowledgeInjected ? source?.sourceId ?? null : null;
       const emptyHandled = source?.knowledge.result.status === "not_found" && result.knowledgeCalled &&
@@ -232,8 +286,24 @@ async function runScenario(input: {
         status: documents.length ? "found" : emptyHandled || (source && result.knowledgeInjected) ? "not_found" : "not_used",
         documents,
         catalog: SENSES_OFFERS.filter(o => ids.has(o.id) && o.active && !o.conflict)
-          .map(o => ({id:o.id, name:o.name, modality:o.modality ?? "", description:o.description ?? ""})),
+          .map((o, index) => {
+            const offer=input.snapshot?.offers.find(row=>row.id===o.id)??o;
+            const description=publicDescription(offer.description??o.description??"", offer.category??o.category??"");
+            return {key:`catalogo-${index+1}`,name:offer.name??o.name,modality:offer.modality??"",description,
+              sessions:offer.sessions??null,priceMinor:offer.price_minor??null,advanceMinor:offer.advance_minor??null,
+              audiences:offer.audiences,ageMin:offer.age_min,ageMax:offer.age_max};
+          }),
       };
+      if (result.assistantToolCalls.some(call=>call && typeof call==="object" &&
+          "toolName" in call && call.toolName==="continuityContact" && "status" in call && call.status==="continuity_choice")) {
+        report.evidence.callbackPolicy="El flujo de continuidad permite ofrecer una solicitud de llamada con un psicólogo del Call Center. No garantiza que se realice ni cuándo.";
+      }
+      if(hours){
+        report.evidence.documents.push({id:"synthetic/business-hours-v1",text:hoursPrompt(hours)});
+        report.evidence.status="found";
+        report.knowledgeSource="synthetic/business-hours-v1";
+        assertions.push({name:"ruta administrativa sin generación T"+report.index,ok:report.replyRoute==="hours"&&!result.llmCalled&&!result.knowledgeCalled});
+      }
       const repeated = turns.find(t => t.reply?.trim() === result.reply.trim());
       if (repeated && result.reply.trim()) report.repeatedFrom = repeated.index;
       turns.push(report);
@@ -386,7 +456,7 @@ async function runBatch(options: RunBatchOptions): Promise<RunBatchResult> {
   if (!/^[\w-]+$/.test(runId)) throw new Error("Identificador de corrida inválido");
   const outputDir = path.resolve(process.cwd(), options.outputDir ?? DEFAULT_OUTPUT_DIR);
   const all = options.scenarios ?? SENSES_EVAL_SCENARIOS;
-  const selected = (free || google) && env.EVAL_SCENARIOS ? [...new Set(env.EVAL_SCENARIOS.split(","))] : [];
+  const selected = mode === "live" && env.EVAL_SCENARIOS ? [...new Set(env.EVAL_SCENARIOS.split(","))] : [];
   const scenarios = selected.length ? selected.map(id => {
     const scenario = all.find(item => item.id === id);
     if (!scenario) throw new Error("Escenario desconocido: " + id);
@@ -426,10 +496,17 @@ async function runBatch(options: RunBatchOptions): Promise<RunBatchResult> {
     }
   }
 
+  const snapshot = env.EVAL_REAL_SETTINGS === "1" ? pilotSnapshot() : undefined;
   const manifest = buildManifest({
     models,
-    catalog: SENSES_OFFERS,
+    catalog: snapshot?.offers ?? SENSES_OFFERS,
   });
+  if(snapshot){
+    const settings = snapshot.settings;
+    manifest.promptHash = sha256(manifest.promptHash + JSON.stringify(settings));
+    manifest.pilot = {settingsHash:sha256(JSON.stringify(settings)), offers:snapshot.offers.length,
+      hours:settings.business_hours_v1?"configured":"default",disabledTools:settings.disabled_tools??"", payment:"redacted"};
+  }
 
   const ledgerPath = path.join(outputDir, "ledger.json");
   const ledger = mode === "live" ? readLedger(ledgerPath, now) : [];
@@ -462,7 +539,7 @@ async function runBatch(options: RunBatchOptions): Promise<RunBatchResult> {
     // cannot spend anything.
     if (budget?.aborted || gemini.stopped) break;
     results.push(await runScenario({
-      scenario, mode, budget, observed, judgeMode, judge, gemini: google ? gemini : undefined, env: { ...env, LLM_PROVIDER: models.provider },
+      scenario, snapshot, mode, budget, observed, judgeMode, judge, gemini: google ? gemini : undefined, env: { ...env, LLM_PROVIDER: models.provider },
     }));
     if (free || google) {
       const progress = { runId, ...(google ? { gemini } : {}), manifest, planned: scenarios.map(s => s.id), scenarios: results, freeFallbacks: fallbackEvents };
@@ -500,7 +577,7 @@ async function runBatch(options: RunBatchOptions): Promise<RunBatchResult> {
   writeFileSync(reportPath, JSON.stringify(report, null, 2));
   if ((free || google) && results.length) unlinkSync(path.join(outputDir, runId + ".partial.json"));
   if (!selected.length && !gemini.stopped) writeFileSync(modeLatest, JSON.stringify(report, null, 2));
-  if (!free && !google) writeFileSync(path.join(outputDir, "latest.json"), JSON.stringify(report, null, 2));
+  if (!selected.length && !free && !google) writeFileSync(path.join(outputDir, "latest.json"), JSON.stringify(report, null, 2));
 
   if (budget && limited) {
     const entry: BudgetEntry = budget.toEntry(report.manifest.models.generate, results.length);

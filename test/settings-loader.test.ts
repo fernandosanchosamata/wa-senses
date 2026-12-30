@@ -33,6 +33,20 @@ describe("resolveAgentConfig", () => {
     expect(cfg.systemPrompt).toContain("zona horaria: America/Lima");
     expect(cfg.systemPrompt).not.toContain("Test Business");
   });
+  it("importa los turnos de SENSES hasta guardar una fuente independiente",async()=>{
+    const legacy="La atención se desarrolla principalmente en los siguientes turnos:\nde lunes a viernes\nMañana: de 8:00 a. m. a 1:00 p. m.\nTarde: de 2:00 p. m. a 8:00 p. m.";
+    await repo.set(SETTING_KEYS.businessContext,"SENSES\n"+legacy);
+    const first=await resolveAgentConfig(env,TOOLS);
+    expect(first.hoursSource).toBe("business_context");
+    expect(first.systemPrompt).toContain("08:00 a 13:00");
+    first.hours!.week.general.fill("09:00-12:00");
+    await repo.set(SETTING_KEYS.hours,JSON.stringify(first.hours));
+    const changed=await resolveAgentConfig(env,TOOLS);
+    expect(changed.hoursSource).toBe("settings");
+    expect(changed.systemPrompt).toContain("09:00 a 12:00");
+    expect(changed.systemPrompt).not.toContain("8:00 a. m.");
+    expect(await repo.get(SETTING_KEYS.businessContext)).toContain(legacy);
+  });
   it("uses env/defaults when settings are empty", async () => {
     const cfg = await resolveAgentConfig(env, TOOLS);
     expect(cfg.bufferMs).toBe(12_000); // from BUFFER_SECONDS
@@ -48,7 +62,8 @@ describe("resolveAgentConfig", () => {
   it("system_prompt_override wins over the generated prompt", async () => {
     await repo.set(SETTING_KEYS.systemPromptOverride, "MI PROMPT CUSTOM");
     const cfg = await resolveAgentConfig(env, TOOLS);
-    expect(cfg.systemPrompt).toBe("MI PROMPT CUSTOM");
+    expect(cfg.systemPrompt).toMatch(/^MI PROMPT CUSTOM\nRegla comercial prioritaria/);
+    expect(cfg.systemPrompt).not.toContain("<role>");
   });
 
   it("applies bot_name, tone and escalation_keywords into the generated prompt", async () => {
@@ -176,11 +191,12 @@ describe("resolveAgentConfig — custom_instructions", () => {
     expect(cfg.systemPrompt).not.toContain("<instrucciones_del_negocio>");
   });
 
-  it("con un prompt manual activo NO aplican (el override es 'tal cual')", async () => {
+  it("el prompt manual excluye indicaciones personalizadas y mantiene las reglas comerciales", async () => {
     await repo.set(SETTING_KEYS.customInstructions, "Siempre ofrece agendar una cita.");
     await repo.set(SETTING_KEYS.systemPromptOverride, "MI PROMPT CUSTOM");
     const cfg = await resolveAgentConfig(env, TOOLS);
-    expect(cfg.systemPrompt).toBe("MI PROMPT CUSTOM");
+    expect(cfg.systemPrompt).toMatch(/^MI PROMPT CUSTOM\nRegla comercial prioritaria/);
+    expect(cfg.systemPrompt).not.toContain("Siempre ofrece agendar una cita.");
   });
 });
 

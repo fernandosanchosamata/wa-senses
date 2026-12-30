@@ -7,9 +7,11 @@ import { ConversationsRepo } from '../../src/db/conversations';
 import { MessagesRepo } from '../../src/db/messages';
 import { ensureConversationState,readConversationState,beginConversationTurn,updateConversationState,saveConversationAdvice,bindConversationProposal,recordConversationOutput } from '../../src/commerce/conversation-state';
 import { paymentPermission,planConversationTurn,packagePermission } from '../../src/commerce/conversation-policy';
-import { conversationPlanReply, informationalReply } from '../../src/commerce/conversation-response';
-import { advice,saveAdvice } from '../../src/commerce/advice';
+import { conversationPlanReply, informationalReply, sourcedHoursReply } from '../../src/commerce/conversation-response';
+import { paymentAcceptanceQuestion, pendingQuestionKind } from '../../src/commerce/acceptance';
+import { advice,saveAdvice,visitAnswer } from '../../src/commerce/advice';
 import { CommerceRepo,type Offer } from '../../src/commerce/repo';
+import { SettingsRepo } from '../../src/db/settings';
 import type { Env } from '../../src/env';
 import type { ConversationUnderstanding } from '../../src/commerce/understanding';
 
@@ -19,6 +21,33 @@ beforeAll(async()=>{mf=await createTestMiniflare();db=new Db(await mf.getD1Datab
 afterAll(async()=>mf.dispose());
 beforeEach(async()=>{id=(await new ConversationsRepo(db).getOrCreate('zernio',crypto.randomUUID())).id;clock=Date.now()-1000;await repo.save(offer);});
 const message=(text:string,role:'assistant'|'user'='user',calls?:unknown[])=>new MessagesRepo(db).append(id,role,text,{createdAt:++clock,toolCalls:calls});
+it('solo admite el pedido explícito para la propuesta vinculada tras preguntar la hora',async()=>{
+  const state=await knownPatient();
+  state.lastUserMessageId='m';
+  state.proposal={id:'q',patientId:state.patient.id,offerId:'regular'};
+  state.pending={kind:'information',purpose:'collect',requestedTime:true,quoteId:'q',patientId:state.patient.id,messageId:'a'};
+  const u=request('m','q','Quiero pagar');
+  u.action!.kind='none';u.action!.targetId=null;
+  const allowed=(text:string)=>paymentPermission(state,text,u,'m','q').allowed;
+  expect(allowed('Quiero pagar')).toBe(true);
+  for(const text of ['Sí','No quiero pagar','Quiero pagar después','¿Cómo puedo pagar?'])expect(allowed(text)).toBe(false);
+  state.pending.quoteId='otra';
+  expect(allowed('Quiero pagar')).toBe(false);
+});
+it('reconoce la primera terapia y distingue una pregunta o atención externa',()=>{
+  expect(visitAnswer('Es para él, es la primera vez que va a terapia')).toBe('new');
+  expect(visitAnswer('¿Es la primera vez que va a terapia?')).toBeUndefined();
+  expect(visitAnswer('Es la primera vez que va a terapia en otro centro')).toBeUndefined();
+});
+it('usa un horario único sin inventar cupos ni resolver excepciones',()=>{
+  const query='¿Atienden los miércoles?';
+  const content='Atendemos los miércoles de 8:30 a 16:00.';
+  expect(sourcedHoursReply(query,[{content}])).toContain('8:30 a 16:00');
+  expect(sourcedHoursReply(query,[])).toBeUndefined();
+  expect(sourcedHoursReply(query,[{content},{content:'Los miércoles hay otro horario.'}])).toBeUndefined();
+  for(const source of ['No '+content,content+' Excepto feriados.',content.replace('16:00','25:00')])
+    expect(sourcedHoursReply(query,[{content:source}])).toBeUndefined();
+});
 it('aclara la referencia sin crear consentimiento cuando falta una acción válida',async()=>{
   const state=await knownPatient();
   state.lastUserMessageId='m';
@@ -166,6 +195,39 @@ describe('Estado conversacional v1 — migración, revisiones y sujetos',()=>{
     expect(state.pending).toBeUndefined();expect(state.registration).toMatchObject({quoteId:'new-quote',patientName:'Ana Torres'});
     expect(paymentPermission(state,'acepto',undefined,'m',q).allowed).toBe(false);
   });
+  it('una pregunta de aceptación redactada por el modelo habilita la confirmación del pago',async()=>{
+    await knownPatient();const q=await quote();
+    await bindConversationProposal(db,id,q,'regular');
+    const m=await message('Te presento la cotización oficial: Consulta o sesión regular por S/ 90.00, adelanto de S/ 50.00. ¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?','assistant');
+    const state=(await readConversationState(db,id))!;
+    expect(state.pending).toMatchObject({kind:'acceptance',paymentConfirmation:true,quoteId:q,messageId:m});
+    expect(paymentPermission(state,'si',undefined,m).allowed).toBe(true);
+    const accept='pense que me darias la cotizacion, bueno quiero pagar';
+    expect(paymentPermission(state,accept,undefined,m).allowed).toBe(true);
+    expect(planConversationTurn(state,accept).kind).toBe('continue');
+    for(const text of ['no quiero pagar','quiero pagar después','¿cómo puedo pagar?'])
+      expect(paymentPermission(state,text,undefined,m).allowed).toBe(false);
+    state.pending!.offeredExplanation=true;
+    const payment={...request(m,q,'si'),answeredField:'doubts' as const};
+    expect(paymentPermission(state,'si',payment,m).allowed).toBe(true);
+    expect(paymentPermission(state,'si',{...payment,intent:'answer',action:undefined},m))
+      .toEqual({allowed:true,reason:'answer_to_acceptance'});
+  });
+  it('un fallback interno sin pregunta no borra la aceptación pendiente',async()=>{
+    await knownPatient();const q=await quote();
+    await bindConversationProposal(db,id,q,'regular');
+    await message('¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?','assistant');
+    await message('Tu interés quedó registrado para revisión. No pude confirmar el envío de un aviso al equipo.','assistant',[{toolName:'captureLead',status:'success'}]);
+    const state=(await readConversationState(db,id))!;
+    expect(state.pending).toMatchObject({kind:'acceptance',paymentConfirmation:true,quoteId:q});
+  });
+  it('un cierre sin pregunta no conserva una aceptación pendiente',async()=>{
+    await knownPatient();const q=await quote();
+    await bindConversationProposal(db,id,q,'regular');
+    await message('¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?','assistant');
+    await message('De acuerdo 😊. Puedes retomar la conversación cuando quieras.','assistant');
+    expect((await readConversationState(db,id))!.pending).toBeUndefined();
+  });
 });
 
 describe('Política central — pregunta tipada y continuidad',()=>{
@@ -184,9 +246,35 @@ describe('Política central — pregunta tipada y continuidad',()=>{
     expect(paymentPermission(state,'sí',request(m,q,'sí'),m,q).allowed).toBe(false);
   });
   it('una solicitud explícita de datos de pago no se pierde cuando falta el intérprete',async()=>{
+    await knownPatient();const q=await quote();const m=await message('Pásame los datos de pago');const state=(await readConversationState(db,id))!;
+    expect(planConversationTurn(state,'Pásame los datos de pago').kind).toBe('continue');
+    expect(paymentPermission(state,'Pásame los datos de pago',undefined,m,q).allowed).toBe(true);
+  });
+  it('preguntar cómo pagar requiere confirmación incluso sin intérprete',async()=>{
     await knownPatient();const q=await quote();const m=await message('¿cómo pago?');const state=(await readConversationState(db,id))!;
-    expect(planConversationTurn(state,'¿cómo pago?').kind).toBe('continue');
-    expect(paymentPermission(state,'¿cómo pago?',undefined,m,q).allowed).toBe(true);
+    expect(planConversationTurn(state,'¿cómo pago?').reason).toBe('payment_instructions');
+    expect(paymentPermission(state,'¿cómo pago?',undefined,m,q).allowed).toBe(false);
+  });
+  it('elegir el chat y preguntar el procedimiento reutiliza la propuesta',async()=>{
+    await knownPatient();const q=await quote();
+    await message('¿Prefieres continuar por aquí con la sesión o pedir la llamada?','assistant',[{toolName:'continuityContact',status:'continuity_choice'}]);
+    const state=(await readConversationState(db,id))!;
+    expect(state.pending?.kind).toBe('continuity_choice');
+    expect(planConversationTurn(state,'continuar por aqui como se hace el pago?')).toMatchObject({kind:'resume',reason:'payment_instructions'});
+    expect(planConversationTurn(state,'continuar por aqui').reason).not.toBe('payment_instructions');
+    expect(state.proposal?.id).toBe(q);
+  });
+  it('conserva solo la hora solicitada y la descarta al cambiar de paciente',async()=>{
+    await knownPatient();
+    await message('¿Desde qué hora podrías asistir?', 'assistant',[{toolName:'conversationPolicy',status:'request_time'}]);
+    const m=await message('Desde las 18:30');
+    await beginConversationTurn(db,id,m,'Desde las 18:30');
+    const state=(await readConversationState(db,id))!;
+    expect(state.patient.preferredTime).toEqual({value:'18:30',messageId:m});
+    expect(planConversationTurn(state,'Desde las 18:30').kind).toBe('reply');
+    const other=await message('Ahora es para mi otra hija');
+    await beginConversationTurn(db,id,other,'Ahora es para mi otra hija');
+    expect((await readConversationState(db,id))?.patient.preferredTime).toBeUndefined();
   });
   it('un diagnóstico tipado de registro evita aceptar un sí aunque cambie la redacción',async()=>{
     await knownPatient();const q=await quote();
@@ -267,4 +355,47 @@ describe('Política central — pregunta tipada y continuidad',()=>{
     const result=await conversationPlanReply(db,id,state,planConversationTurn(state,'quiero sacar una cita'));
     expect(result).toContain('adelanto figura verificado');expect(result).not.toContain('realizar el adelanto');
   });
+});
+
+it('recupera la oferta de cotización sin cobrar el sí informativo aunque el modelo pida pago',async()=>{
+  await knownPatient();const q=await quote();
+  const content='¿Quieres que te envíe la cotización completa con el precio, adelanto y saldo?';
+  const previous={role:'assistant',content,id:await message(content,'assistant')};
+  const state=(await readConversationState(db,id))!;
+  expect(state.pending?.kind).toBe('information');
+  const m=state.lastUserMessageId??'m';
+  expect(paymentPermission(state,'si',request(m,q,'si'),m).allowed).toBe(false);
+  expect(planConversationTurn(state,'si',request(m,q,'si'),previous).reason).toBe('show_quote');
+  state.pending!.kind='acceptance';state.pending!.paymentConfirmation=true;
+  expect(planConversationTurn(state,'si',undefined,previous).reason).toBe('show_quote');
+  expect(planConversationTurn(state,'quiero pagar',undefined,previous).reason).toBe('payment_instructions');
+});
+it('mantiene la elección de servicio ante un fallo y exige consentimiento en la propuesta correcta',async()=>{
+  await knownPatient();const q=await quote();
+  await message('¿Quieres retomar la evaluación o continuar con la consulta regular?','assistant',[{toolName:'continuityContact',status:'continuity_choice'}]);
+  await message('Algo falló de mi lado, intenta de nuevo en un momento.','assistant',[{toolName:'llmDiagnostic',stage:'attempt_failed'}]);
+  const state=(await readConversationState(db,id))!;
+  expect(state.pending?.kind).toBe('continuity_choice');
+  expect(paymentPermission(state,'si',undefined,'m',q).allowed).toBe(false);
+  expect(planConversationTurn(state,'no quiero empezar de nuevo con la primera consulta').reason).not.toBe('restart_regular');
+  expect(planConversationTurn(state,'quiero empezar de nuevo con la primera consulta').reason).toBe('restart_regular');
+  state.blockedQuoteIds.push(q);
+  expect(planConversationTurn(state,'quiero empezar de nuevo con la primera consulta').reason).not.toBe('restart_regular');
+});
+it('al reiniciar la primera consulta explica la propuesta y pregunta si envía los datos del adelanto',async()=>{
+  await knownPatient();const q=await quote();
+  await new SettingsRepo(db).set('commercial_payment_instructions','Yape: 900 000 000\nPlin: 900 000 000');
+  await message('¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?','assistant',[{toolName:'conversationPolicy',status:'confirm_advance'}]);
+  const state=(await readConversationState(db,id))!;
+  expect(state.pending).toMatchObject({kind:'acceptance',paymentConfirmation:true});
+  const plan=planConversationTurn(state,'quiero empezar de nuevo con la primera consulta');
+  expect(plan).toMatchObject({kind:'resume',reason:'restart_regular',reminder:true});
+  const reply=await conversationPlanReply(db,id,state,plan);
+  expect(reply).toHaveProperty('paymentQuestion');
+  const text=(reply as {paymentQuestion:string}).paymentQuestion;
+  expect(text).toContain('empezamos desde la primera consulta');
+  expect(text).toContain('S/ 90.00');expect(text).toContain('S/ 50.00');expect(text).toContain('S/ 40.00');
+  expect(text).toMatch(/¿Quieres que te envíe los datos para el adelanto/i);
+  expect(pendingQuestionKind(text)).toBe('acceptance');
+  expect(paymentAcceptanceQuestion(text)).toBe(true);
 });

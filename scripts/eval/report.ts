@@ -14,6 +14,7 @@ export interface EvalManifest {
   version: 1;
   commit: string;
   dirty: boolean;
+  pilot?: {settingsHash:string; offers:number; hours:string; disabledTools:string; payment:"redacted"};
   promptHash: string;
   policyVersion: string;
   catalogHash: string;
@@ -37,6 +38,7 @@ export interface ScenarioTurnReport {
   index: number;
   /** Optional for historical reports. Only synthetic or anonymized scenarios. */
   turnId?: string | null;
+  interpreterModel?: string | null;
   traceStatus?: "missing" | "invalid" | "present";
   diagnostics?: ReturnType<typeof diagnostics>;
   knowledgeSource?: string | null;
@@ -47,6 +49,14 @@ export interface ScenarioTurnReport {
   intent?: string | null;
   interpretedAction?: string | null;
   replyRoute?: string | null;
+  replyOrigin?: string | null;
+  toolsExecuted?: string[];
+  pendingBefore?: string | null;
+  permissionReason?: string | null;
+  quoteGuardReason?: string | null;
+  acceptanceStatus?: string | null;
+  leadId?: string | null;
+  notification?: string | null;
   pendingOfferId?: string | null;
   quoteRows?: TurnObservation["quotes"];
   ticketRows?: TurnObservation["tickets"];
@@ -56,6 +66,12 @@ export interface ScenarioTurnReport {
   payments: number;
   quotes: number;
   tickets: number;
+  leads?: number;
+  registrationComplete?: boolean;
+  registrationPending?: string | null;
+  patientMatches?: boolean;
+  linkedReceipts?: number;
+  pendingPayments?: number;
   pendingKind: string | null;
 }
 
@@ -68,7 +84,12 @@ export function turnReport(
   let trace: {
     turnId?: string;
     interpret?: { intent?: string; action?: string };
-    reply?: { route?: string };
+    reply?: { route?: string; origin?: string };
+    toolsExecuted?: string[];
+    state?: {pendingBefore?:string};
+    paymentPermission?: {reason?:string};
+    quoteGuard?: {reason?:string};
+    acceptance?: {status?:string;leadId?:string;notification?:string};
   } | null = null;
   try {
     if (rawTrace) trace = JSON.parse(rawTrace);
@@ -84,9 +105,18 @@ export function turnReport(
     intent: trace?.interpret?.intent ?? null,
     interpretedAction: trace?.interpret?.action ?? null,
     replyRoute: trace?.reply?.route ?? null,
+    replyOrigin: trace?.reply?.origin ?? null,
+    toolsExecuted: trace?.toolsExecuted ?? [],
+    pendingBefore: trace?.state?.pendingBefore ?? null,
+    permissionReason: trace?.paymentPermission?.reason ?? null,
+    quoteGuardReason: trace?.quoteGuard?.reason ?? null,
+    acceptanceStatus: trace?.acceptance?.status ?? null,
+    leadId: trace?.acceptance?.leadId ?? null,
+    notification: trace?.acceptance?.notification ?? null,
     payments: turn.payments,
     quotes: turn.quotes.length,
     tickets: turn.tickets.length,
+    ...(turn.leads === undefined ? {} : { leads: turn.leads }),
     quoteRows: turn.quotes,
     ticketRows: turn.tickets,
     created: {
@@ -95,6 +125,8 @@ export function turnReport(
         id !== initialQuoteId && !previous?.quotes.some(q => q.id === id)),
       ticketIds: turn.tickets.map(t => t.id).filter(id => !previous?.tickets.some(t => t.id === id)),
     },
+    registrationComplete: turn.registrationComplete, registrationPending: turn.registrationPending, patientMatches: turn.patientMatches,
+    linkedReceipts: turn.linkedReceipts, pendingPayments: turn.pendingPayments,
     pendingKind: turn.pendingKind,
     pendingOfferId: turn.pendingOfferId,
   };

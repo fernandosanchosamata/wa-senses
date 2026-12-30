@@ -6,8 +6,8 @@ import { costOfUsageConservative, type Usage } from "../../src/pricing";
  * Presupuesto de los eval live (Fase 6, etapa 3).
  *
  * Reglas duras del plan:
- *  - tope por corrida: USD 1.00
- *  - tope semanal: USD 2.00 en ventana móvil de 7 días
+ *  - tope por corrida: USD 2.00
+ *  - tope semanal: USD 8.00 en ventana móvil de 7 días
  *  - al llegar a cualquier tope, la corrida aborta y deja resultados parciales
  *  - sin topes configurados, el job no corre
  *
@@ -16,8 +16,8 @@ import { costOfUsageConservative, type Usage } from "../../src/pricing";
  * la más barata. Así el tope no se supera por subestimar tokens.
  */
 
-export const DEFAULT_MAX_RUN_USD = 1.0;
-export const DEFAULT_MAX_WEEK_USD = 2.0;
+export const DEFAULT_MAX_RUN_USD = 2.0;
+export const DEFAULT_MAX_WEEK_USD = 8.0;
 export const WEEK_MS = 7 * 86_400_000;
 
 export interface BudgetEntry {

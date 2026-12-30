@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { subjectIn, visitAnswer } from '../../src/commerce/advice';
+import { normalizeServiceTypos, priorServiceMention, subjectIn, visitAnswer } from '../../src/commerce/advice';
 import { paymentPermission, planConversationTurn } from '../../src/commerce/conversation-policy';
 import type { ConversationState } from '../../src/commerce/conversation-state';
 import { commercialToolReply } from '../../src/commerce/replies';
@@ -24,6 +24,10 @@ describe('Regresiones anonimizadas de la fase 5.2.A', () => {
     expect(welcomeForGreeting('hola\nbuen dias')).toContain('👋✨');
     expect(welcomeForGreeting('hola\nbuenos tardes')).toContain('👋✨');
     expect(welcomeForGreeting('hola\nbuenos días\nquisiera una cita')).toBeNull();
+    expect(welcomeForGreeting('hola buenas tades')).toContain('👋✨');
+    expect(welcomeForGreeting('buenas tarades')).toContain('👋✨');
+    expect(welcomeForGreeting('buenas tardez senses')).toContain('👋✨');
+    expect(welcomeForGreeting('buenas tades necesito una cita')).toBeNull();
   });
 
   it('identifica al hijo y reconoce respuestas contextuales de visita', () => {
@@ -46,5 +50,28 @@ describe('Regresiones anonimizadas de la fase 5.2.A', () => {
     expect(paymentPermission(state, 'Sí estoy de acuerdo', neutral, 'older', 'quote').allowed).toBe(false);
     expect(paymentPermission(state, 'Sí estoy de acuerdo', neutral, 'current', 'other-quote').allowed).toBe(false);
     expect(paymentPermission(state, 'Sí', neutral, 'current', 'quote').allowed).toBe(false);
+  });
+});
+
+describe('H4/H5 — retorno con servicio previo', () => {
+  it('normaliza erratas frecuentes solo para clasificar', () => {
+    expect(normalizeServiceTypos('solo tomo 1 session de evaluacoion')).toContain('sesion de evaluacion');
+    expect(normalizeServiceTypos('otra session')).toContain('sesion');
+    expect(normalizeServiceTypos('Evaluación')).toContain('evaluacion');
+  });
+  it('reconoce el servicio previo mencionado con errata', () => {
+    expect(priorServiceMention('ya recibio el mes pasado, solo tomo 1 session de evaluacoion')).toBe('la evaluación');
+    expect(priorServiceMention('queremos retomar la terapia de pareja')).toBe('la terapia de pareja');
+    expect(priorServiceMention('mi hijo tiene problemas en el colegio')).toBeUndefined();
+  });
+  it('la cotización de retorno explica la finalidad antes de los importes', () => {
+    const reply = commercialToolReply('quoteService', {
+      name: 'Consulta o sesión regular', modality: 'Presencial',
+      priceMinor: 9000, advanceMinor: 5000, balanceMinor: 4000,
+    }, { firstAttention: true, visit: 'returning', patientSubject: 'hijo' })!;
+    expect(reply).toContain('espacio para conversar con un psicólogo');
+    expect(reply.indexOf('espacio para conversar')).toBeLessThan(reply.indexOf('S/ 90.00'));
+    expect(reply).toContain('S/ 50.00');
+    expect(reply).not.toMatch(/Senior|especialización media/i);
   });
 });

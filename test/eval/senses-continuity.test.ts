@@ -7,6 +7,36 @@ import {CommerceRepo} from '../../src/commerce/repo';
 import {MessagesRepo} from '../../src/db/messages';
 
 describe('Fase 5 — orquestación real, reinicio y cambio de paciente',()=>{
+  it('mantiene las opciones de continuidad con errores de escritura y no acepta un sí ambiguo',async()=>{
+    const sc=await createSensesScenario({channelUserId:'phase6-child-choice'});
+    try {
+      await runScenarioTurn(sc,'Mi hijo tiene dificultades en el colegio y quiero ayudarlo');
+      const quote=await runScenarioTurn(sc,'Ya recibio el mes pasado y queremos retomar, solo tomo 1 session de evaluacoion',{
+        understanding:{intent:'answer',answeredField:'visit',facts:{patientSubject:'hijo',visit:'returning'}},
+      });
+      expect(quote.pendingKind).toBe('continuity_choice');
+      const choice=await runScenarioTurn(sc,'sí',{understanding:{intent:'payment_request',action:{kind:'request_payment',targetId:'current_quote'}}});
+      expect(choice.reply).toMatch(/sesión.*llamada/);
+      expect(choice.payments).toBe(0);
+      const confirm=await runScenarioTurn(sc,'¿cómo pago?');
+      expect(confirm.pendingKind).toBe('acceptance');
+      expect(confirm.reply).toContain('S/ 50.00');
+      expect(confirm.payments).toBe(0);
+      const paid=await runScenarioTurn(sc,'sí');
+      expect(paid.payments).toBe(1);
+      const row=await sc.db.first<{trace:string}>('SELECT trace FROM turn_traces WHERE conversation_id=? ORDER BY rowid DESC LIMIT 1',[sc.conversationId]);
+      expect(JSON.parse(row!.trace)).toMatchObject({
+        state:{pendingBefore:'acceptance'},reply:{origin:'acceptance'},
+        toolsExecuted:['acceptQuote'],paymentPermission:{allowed:true},
+        acceptance:{accepted:true,leadId:expect.stringMatching(/^quote:/),notification:'not_requested'},
+      });
+      const named=await runScenarioTurn(sc,'Mateo Rios es el nombre de mi hijo',{understanding:{intent:'answer',answeredField:'recipient'}});
+      const saved=(await readConversationState(sc.db,sc.conversationId))?.registration;
+      expect(saved?.patientName).toBe('Mateo Rios');
+      expect(saved?.contactName).not.toBe('Mateo Rios');
+      expect(named.reply).not.toContain('persona que recibirá');
+    } finally {await sc.dispose();}
+  });
   it('reconoce un saludo agrupado, al hijo y su respuesta contextual de retorno',async()=>{
     const sc=await createSensesScenario({channelUserId:'phase52a-returning'});
     try {
@@ -123,5 +153,63 @@ describe('Fase 5 — orquestación real, reinicio y cambio de paciente',()=>{
       expect(result.payments).toBe(1);expect(result.quotes).toBe(1);
       expect((await new CommerceRepo(sc.env).paymentStatus(sc.conversationId,payment!.id))?.status).toBe('pending');
     }finally{await sc.dispose();}
+  });
+});
+
+describe('Piloto: cotización existente y confirmación única',()=>{
+  it('recupera un sí a ver la cotización y acepta quiero pagar aunque la interpretación sea ambigua',async()=>{
+    const sc=await createSensesScenario();
+    try {
+      await saveAdvice(sc.db,sc.conversationId,{patientSubject:'self',visit:'new'});
+      const q=await seedPresentedSeniorQuote(sc);
+      const msgs=new MessagesRepo(sc.db);
+      await msgs.append(sc.conversationId,'assistant','¿Quieres que te envíe la cotización completa con el precio, adelanto y saldo?');
+      const shown=await runScenarioTurn(sc,'si',{understanding:{intent:'ambiguous'}});
+      expect(shown.reply).toMatch(/90\.00.*50\.00.*40\.00/);
+      expect(shown).toMatchObject({payments:0,leads:0,quotes:1,pendingKind:'acceptance',llmCalled:false});
+      const payment=await runScenarioTurn(sc,'quiero pagar',{understanding:{intent:'ambiguous',clarification:'¿Quieres que te envíe la cotización completa?'}});
+      expect(payment).toMatchObject({payments:1,leads:1,quotes:1,llmCalled:false});
+      expect(payment.quoteRows[0].id).toBe(q);
+      expect(payment.reply).toMatch(/Yape/i);
+    } finally {await sc.dispose();}
+  });
+  it('retoma la consulta con erratas y conserva la propuesta tras recibir la edad del hijo',async()=>{
+    const sc=await createSensesScenario();
+    try {
+      await runScenarioTurn(sc,'Hola');
+      await runScenarioTurn(sc,'Mi hijo tiene problemas en el colegio',{understanding:{intent:'care_request',facts:{patientSubject:'hijo'}}});
+      const offered=await runScenarioTurn(sc,'ya recibio el mes pasado, queremos retomar, solo tuvo una sesion de evaluacion',{
+        understanding:{intent:'answer',answeredField:'visit',facts:{visit:'returning',patientSubject:'hijo'}}});
+      expect(offered.pendingKind).toBe('continuity_choice');
+      const restart=await runScenarioTurn(sc,'queiro empexar de nuevo con la primera consulta');
+      expect(restart).toMatchObject({pendingKind:'acceptance',payments:0,llmCalled:false});
+      const age=await runScenarioTurn(sc,'mateo tiene 10 años',{understanding:{intent:'answer',facts:{age:'10',patientGivenName:'Mateo'}}});
+      expect(age).toMatchObject({pendingKind:'acceptance',payments:0,leads:0,llmCalled:false});
+      expect(age.reply).toContain('50.00');
+      const result=await runScenarioTurn(sc,'si',{understanding:{intent:'ambiguous'}});
+      expect(result).toMatchObject({payments:1,leads:1,quotes:1,pendingKind:'identity'});
+      expect(result.quoteRows[0].id).toBe(offered.quoteRows[0].id);
+    } finally {await sc.dispose();}
+  });
+  it('conserva el flujo de primera atención hasta guardar el comprobante para revisión',async()=>{
+    const sc=await createSensesScenario();
+    try {
+      await runScenarioTurn(sc,'Hola buenas');
+      await runScenarioTurn(sc,'Mario quiero una cita para control de ira',{understanding:{intent:'care_request',facts:{contactGivenName:'Mario'}}});
+      await runScenarioTurn(sc,'Si',{understanding:{intent:'answer',answeredField:'recipient',facts:{patientSubject:'self'}}});
+      await runScenarioTurn(sc,'Primero',{understanding:{intent:'answer',answeredField:'visit',facts:{visit:'new'}}});
+      const offer=await runScenarioTurn(sc,'No',{understanding:{intent:'answer',answeredField:'doubts',action:{kind:'doubts_cleared'}}});
+      expect(offer).toMatchObject({pendingKind:'acceptance',payments:0});
+      const paid=await runScenarioTurn(sc,'Si',{understanding:{intent:'answer',facts:{contactGivenName:'Mario',patientSubject:'self',visit:'new'}}});
+      expect(paid).toMatchObject({leads:1,payments:1,pendingKind:'identity'});
+      const surname=await runScenarioTurn(sc,'Torres',{understanding:{intent:'answer',answeredField:'identity',facts:{patientSurname:'Torres'}}});
+      expect(surname.pendingKind).toBe('contact');
+      const done=await runScenarioTurn(sc,'Si');
+      expect(done.pendingKind).toBeNull();
+      const receipt=await runScenarioTurn(sc,'(imagen sin caption)\n[IMAGE_URL: https://example.invalid/fixture.png]');
+      expect(receipt).toMatchObject({payments:1,leads:1,quotes:1});
+      expect(receipt.reply).toMatch(/comprobante.*revi/i);
+      expect(await sc.db.first('SELECT count(*) n FROM payment_receipts r JOIN commercial_payments p ON p.id=r.payment_id WHERE p.conversation_id=? AND p.status=?',[sc.conversationId,'pending'])).toMatchObject({n:1});
+    } finally {await sc.dispose();}
   });
 });

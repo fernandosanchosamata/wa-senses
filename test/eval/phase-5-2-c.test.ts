@@ -25,7 +25,7 @@ describe('Fase 5.2.C — continuidad y atención humana',()=>{
       const accepted=await runScenarioTurn(sc,'Sí estoy de acuerdo');
       expect(accepted.payments).toBe(1);
       expect(accepted.reply).toContain('Yape');
-      expect(accepted.reply).toContain('dato que aún no tengo');
+      expect(accepted.reply).toMatch(/necesito un dato más[\s\S]*nombre y apellido/i);
       expect(await new TicketsRepo(sc.db).listOpen()).toHaveLength(0);
     }finally{await sc.dispose();}
   });

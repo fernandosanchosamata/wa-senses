@@ -9,6 +9,8 @@ import {
   acceptanceIntent,
   acceptanceAllowedByPending,
   fallbackAcceptance,
+  paymentAcceptanceQuestion,
+  paymentProcedureQuestion,
   pendingQuestionKind,
 } from '../../src/commerce/acceptance';
 import type { Env } from '../../src/env';
@@ -54,6 +56,26 @@ describe('Pregunta pendiente y aceptación',()=>{
     expect(pendingQuestionKind('¿Deseas saber más sobre el servicio? 😊')).toBe('information');
     expect(pendingQuestionKind('¿Confirmas el servicio y el costo? 😊')).toBe('acceptance');
     expect(pendingQuestionKind('La consulta regular cuesta S/ 90.00.')).toBe('none');
+  });
+
+  it('reconoce la pregunta de aceptación de pago redactada por el modelo',()=>{
+    const question='Te presento la cotización oficial: Consulta o sesión regular presencial, con un total de S/ 90.00, adelanto de S/ 50.00 y saldo de S/ 40.00. ¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?';
+    expect(paymentAcceptanceQuestion(question)).toBe(true);
+    expect(paymentAcceptanceQuestion('¿Deseas continuar con la propuesta? 😊')).toBe(true);
+    expect(paymentAcceptanceQuestion('¿Estás de acuerdo? 😊')).toBe(false);
+    expect(paymentAcceptanceQuestion('¿Tienes alguna duda sobre la sesión? 😊')).toBe(false);
+    expect(paymentAcceptanceQuestion('¿La atención sería para ti? 😊')).toBe(false);
+    expect(paymentAcceptanceQuestion('¿Quieres que te explique cómo continuar con la reserva y hacer el adelanto?')).toBe(false);
+  });
+
+  it('reconoce la elección de canal unida a una pregunta de procedimiento de pago',()=>{
+    expect(paymentProcedureQuestion('continuar por aqui como se hace el pago?')).toBe(true);
+    expect(paymentProcedureQuestion('Continuar por aquí, ¿cómo se hace el pago?')).toBe(true);
+    expect(paymentProcedureQuestion('si, continuar por aqui y como hago el pago')).toBe(true);
+    expect(paymentProcedureQuestion('sigamos por aqui, ¿cómo pago?')).toBe(true);
+    expect(paymentProcedureQuestion('me dijiste que me enviarias los datos oficiales de pago')).toBe(false);
+    expect(paymentProcedureQuestion('continuar por aqui')).toBe(false);
+    expect(paymentProcedureQuestion('quiero continuar con la sesión')).toBe(false);
   });
 
   it('un sí a dudas, destinatario, visita, teléfono o información no acepta',()=>{

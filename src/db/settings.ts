@@ -9,6 +9,7 @@ export const SETTING_KEYS = {
   // cita" sin perder el contexto del negocio, el playbook ni el KB.
   customInstructions: "custom_instructions",
   businessContext: "business_context",
+  hours: "business_hours_v1",
   botName: "bot_name",
   businessName: "business_name",
   businessTimeZone: "business_timezone",

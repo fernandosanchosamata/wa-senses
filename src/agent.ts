@@ -27,7 +27,7 @@ import { advice,observeAdvice,saveAdvice,firstAttentionStep,bindPendingAnswer,sh
 import { understandConversation, type ConversationUnderstanding } from './commerce/understanding';
 import { continuityTurn, continuityChoice, humanRequest } from './commerce/returning';
 import { publicCommercialText } from './commerce/public-offers';
-import { registrationTurn,storeSenderPhone } from './commerce/registration';
+import { contactAnswer,patientAnswer,registrationTurn,storeSenderPhone } from './commerce/registration';
 import { CommerceRepo } from './commerce/repo';
 import { saveReceipt } from './commerce/receipts';
 import { costOfUsage } from "./pricing";
@@ -46,7 +46,9 @@ import { specificCatalogRequest } from './commerce/catalog-request';
 import { conversationWindow,isWhatsAppChannel } from './commerce/window';
 import { beginConversationTurn, readConversationState, saveConversationAdvice } from './commerce/conversation-state';
 import { paymentPermission, planConversationTurn } from './commerce/conversation-policy';
-import { conversationPlanReply, informationalReply, missingInformationReply } from './commerce/conversation-response';
+import { hoursReply } from './commerce/hours';
+import { careContext, careQuestion } from './commerce/care-context';
+import { conversationPlanReply, informationalReply, missingInformationReply, sourcedHoursReply } from './commerce/conversation-response';
 import { createTurnTrace, type TurnTrace } from './observability/turn-trace';
 
 export interface SupportAgentState {
@@ -285,6 +287,13 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       trace?.fail(error);
       throw error;
     } finally {
+      if(trace && conversationId){
+        const finalState=await readConversationState(new Db(this.env.DB),conversationId).catch(()=>undefined);
+        if(finalState){
+          trace.metaInfo({revisionAfter:finalState.revision});
+          trace.stage('state',{pendingAfter:finalState.pending?.kind??null});
+        }
+      }
       await trace?.finish();
     }
   }
@@ -353,6 +362,11 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       receiptContext,
     });
     const toolNames = Object.keys(tools);
+    if (trace) {
+      const before = await readConversationState(db,convId).catch(()=>undefined);
+      trace.stage('state',{pendingBefore:before?.pending?.kind??null});
+      trace.metaInfo({messageId:userMessageId});
+    }
 
     // Resolve effective config (D1 settings overlaid on env defaults).
     const cfg = await resolveAgentConfig(this.env, toolNames);
@@ -370,6 +384,17 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       return;
     }
 
+    if(cfg.sensesCommercial&&cfg.hours&&!receiptContext?.images.length){
+      const previous=history.at(-2);
+      const reply=hoursReply(cfg.hours,combined,new Date(),previous?.role==='assistant'?previous.content:'');
+      if(reply){
+        trace?.stage('reply',{route:'hours',source:cfg.hoursSource});
+        const status=reply.includes('¿Desde qué hora')?'request_time':'information_first';
+        await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'conversationPolicy',status}]});
+        await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[reply]},this.env);
+        return;
+      }
+    }
     const welcome=receiptContext?.images.length?null:welcomeForGreeting(combined);
     if(welcome&&!await db.first("SELECT id FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') LIMIT 1",[convId])){
       trace?.stage('reply',{route:'welcome'});
@@ -386,6 +411,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       const pending=await new CommerceRepo(this.env).db.first("SELECT id FROM commercial_payments WHERE conversation_id=? AND status='pending' LIMIT 1",[convId]);
       if(pending){
         try{
+          trace?.tool('submitPaymentReceipt');
           const result=await saveReceipt(this.env,convId,receiptContext,{imageIndex:0,amount:null,currency:null,recipient:null,date:null,time:null,operation:null,method:null});
           if('receiptId' in result){
             capturedReceiptReply=commercialToolReply('submitPaymentReceipt',result);
@@ -453,18 +479,35 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         return;
       }
     }
-    const responsePlan=conversationState&&!capturedReceiptReply&&!receiptContext?.images.length?planConversationTurn(conversationState,combined,understanding):undefined;
+    const care=careContext(history,conversationState?.patientChangedMessageId);
+    const registration=conversationState?.registration;
+    const identityAnswer=contactAnswer(conversationState,combined)||registration && conversationState?.proposal?.id===registration.quoteId &&
+      conversationState.proposal.patientId===conversationState.patient.id && patientAnswer(registration,combined,conversationState.pending?.kind);
+    const responsePlan=conversationState&&!identityAnswer&&!capturedReceiptReply&&!receiptContext?.images.length?planConversationTurn(conversationState,combined,understanding,history.at(-2),history.at(-3)):undefined;
     if(responsePlan) trace?.stage('policy',{plan:responsePlan.kind,reason:responsePlan.reason});
+    if(trace && conversationState?.proposal && responsePlan?.kind==='resume'){
+      trace.stage('paymentPermission',paymentPermission(conversationState,combined,understanding,lastUserMsg?.id??''));
+      trace.stage('quoteGuard',{reason:'active_proposal'});
+    }
     if(responsePlan&&conversationState){
       if(responsePlan.kind==='inform'){
         understanding={messageId:lastUserMsg!.id,answeredField:'none',pendingQuestion:null,clarification:null,facts:{},...understanding,
           intent:'information',action:{kind:'none',targetId:null,query:null,evidence:combined,confidence:'high'}};
       }
-      let plannedReply=await conversationPlanReply(db,convId,conversationState,responsePlan);
+      let plannedReply=await conversationPlanReply(db,convId,conversationState,responsePlan,care.contact);
       let refreshedQuoteId:string|undefined;
       let diagnostics:unknown[]=[{toolName:'conversationPolicy',status:responsePlan.reason}];
+      if(plannedReply&&typeof plannedReply!=='string'&&'paymentQuestion' in plannedReply){
+        if(responsePlan.kind==='resume' && (responsePlan.reason==='show_quote'||responsePlan.reason==='restart_regular'&&!responsePlan.reminder))
+          refreshedQuoteId=conversationState.proposal?.id;
+        plannedReply=plannedReply.paymentQuestion;
+        diagnostics=[{toolName:'conversationPolicy',status:'confirm_advance'}];
+      }
       if(plannedReply&&typeof plannedReply!=='string'){
         if(cfg.enabledToolNames.includes('quoteService')){
+          trace?.tool('quoteService');
+          trace?.stage('quoteGuard',{reason:'proposal_refresh_required'});
+          trace?.stage('reply',{origin:'commercialReply'});
           const result=await tools.quoteService.execute({offerId:plannedReply.refreshOfferId});
           refreshedQuoteId=result.quoteId;
           trace?.stage('quote',{offerId:plannedReply.refreshOfferId,quoteId:result.quoteId??null,status:result.error??'presented',reason:'policy_refresh'});
@@ -474,18 +517,21 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
       if(plannedReply){
         trace?.stage('reply',{route:'policy',plan:responsePlan.kind,reason:responsePlan.reason});
+        if(responsePlan.kind==='resume' && responsePlan.reminder && conversationState.registration?.pending)
+          diagnostics.push({toolName:'commercialRegistration',status:'preserve_pending'});
         const messageId=await msgs.append(convId,'assistant',plannedReply,{toolCalls:diagnostics});
         if(refreshedQuoteId)await new CommerceRepo(this.env).markPresented(refreshedQuoteId,messageId);
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:chunkReply(plannedReply,1)},this.env);
         return;
       }
     }
-    if(cfg.sensesCommercial&&understanding?.intent!=='information'&&understanding?.action?.kind!=='request_payment'&&!capturedReceiptReply&&!receiptContext?.images.length){
+    if(cfg.sensesCommercial&&(identityAnswer||understanding?.intent!=='information'&&understanding?.action?.kind!=='request_payment')&&!capturedReceiptReply&&!receiptContext?.images.length){
       const registrationReply=await registrationTurn(db,convId,combined);
       if(registrationReply){
-        trace?.stage('registration',{status:'collecting'});
+        const next=(await readConversationState(db,convId))?.registration;
+        trace?.stage('registration',{status:next?.done?'complete':'collecting',before:registration?.pending??null,after:next?.pending??null,patientSaved:!!next?.patientName,resolution:identityAnswer?'pending_answer':'registration_flow'});
         trace?.stage('reply',{route:'registration'});
-        await msgs.append(convId,'assistant',registrationReply,{toolCalls:[{toolName:'commercialRegistration',status:'collecting'}]});
+        await msgs.append(convId,'assistant',registrationReply,{toolCalls:[{toolName:'commercialRegistration',status:next?.pending&&!registrationReply.includes('?')?'preserve_pending':'collecting'}]});
         await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[registrationReply]},this.env);
         return;
       }
@@ -496,6 +542,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const firstStep=!specificQuery&&cfg.sensesCommercial&&commercialAdvice&&!capturedReceiptReply&&!receiptContext?.images.length&&cfg.enabledToolNames.includes('catalogQuery')&&cfg.enabledToolNames.includes('quoteService')
       ?await firstAttentionStep(db,convId,combined,commercialAdvice,understanding):null;
     if(firstStep?.question){
+      firstStep.question=careQuestion(firstStep.question,firstStep.reason,care,commercialAdvice?.patientSubject);
+      if(firstStep.reason==='visit_missing'&&conversationState?.pending?.kind==='visit'&&history.at(-2)?.content===firstStep.question)
+        firstStep.question='Para orientarte mejor, ¿ya ha recibido atención en SENSES o sería su primera consulta?';
       const diagnostic={toolName:'commercialSequence',status:firstStep.reason};
       trace?.stage('sequence',{reason:firstStep.reason,hasQuery:!!firstStep.query});
       if(firstStep.query)trace?.stage('catalog',{queryChars:firstStep.query.length,status:'sequence_query'});
@@ -510,7 +559,9 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     // of official payment instructions, even if the model is unavailable.
     const previousAssistantForAcceptance=await db.first<{content:string}>("SELECT content FROM messages WHERE conversation_id=? AND role IN ('assistant','owner') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
     const previousAssistantText=previousAssistantForAcceptance?.content??'';
-    const paymentRequested=conversationState?paymentPermission(conversationState,combined,understanding,lastUserMsg?.id??'').allowed:understanding
+    const permission=conversationState&&paymentPermission(conversationState,combined,understanding,lastUserMsg?.id??'');
+    if(permission)trace?.stage('paymentPermission',{allowed:permission.allowed,reason:permission.reason});
+    const paymentRequested=permission?permission.allowed:understanding
       ? contextualPaymentRequest(understanding,lastUserMsg?.id??'')&&contextualAcceptanceAllowed(previousAssistantText,understanding.action?.evidence??combined)
       : fallbackAcceptance(previousAssistantText,combined);
     if(paymentRequested&&!firstStep?.query&&!capturedReceiptReply&&cfg.enabledToolNames.includes('acceptQuote')){
@@ -518,10 +569,12 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       const proposal=await repo.db.first<{id:string;offer_id:string}>("SELECT id,offer_id FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
       trace?.stage('acceptance',{requested:true,proposalId:proposal?.id??null,offerId:proposal?.offer_id??null});
       if(proposal){
+        trace?.tool('acceptQuote');
         const result=await repo.accept(convId,proposal.id);
-        trace?.stage('acceptance',{accepted:!('error' in result),status:'error' in result?result.error:result.status});
+        trace?.stage('acceptance',{accepted:!('error' in result),...('paymentId' in result?{leadId:'quote:'+proposal.id,paymentId:result.paymentId,notification:'not_requested'}:{}),status:'error' in result?result.error:result.status});
         if('error' in result&&['quote_changed','quote_not_available'].includes(result.error??'')&&cfg.enabledToolNames.includes('quoteService')){
           trace?.stage('reply',{route:'quote',reason:'acceptance_recovery'});
+          trace?.tool('quoteService');
           const quote=await tools.quoteService.execute({offerId:proposal.offer_id});
           const reply=commercialToolReply('quoteService',quote)!;
           const presentedMessageId=await msgs.append(convId,'assistant',reply,{toolCalls:[{toolName:'quoteService',input:{offerId:proposal.offer_id},quoteId:quote.quoteId,status:quote.error??'presented',reason:'acceptance_recovery'}]});
@@ -549,6 +602,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const directCatalogQuery = specificQuery??firstStep?.query??catalogIntent.query??(resumeAdvice?commercialAdvice!.pendingQuery!:null);
     if(resumeAdvice&&commercialAdvice){delete commercialAdvice.pendingQuery;await saveAdvice(db,convId,commercialAdvice);}
     if(catalogIntent.clarification&&cfg.enabledToolNames.includes('catalogQuery')){
+      trace?.stage('reply',{route:'clarification'});
       await msgs.append(convId,'assistant',catalogIntent.clarification);
       await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[catalogIntent.clarification]},this.env);
       return;
@@ -560,6 +614,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       ?confirmedScope??(understanding?(['select_offer','confirm_package'].includes(understanding.action?.kind??'')?understanding.action?.targetId:null)
       :await selectedOffer(new CommerceRepo(this.env),convId,combined)):null;
     if(selected){
+      trace?.tool('quoteService');
       const result=await tools.quoteService.execute({offerId:selected});
       trace?.stage('quote',{offerId:selected,quoteId:result.quoteId??null,status:result.error??'presented',reason:'selection'});
       trace?.stage('reply',{route:'quote',reason:'selection'});
@@ -571,6 +626,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
     if (directCatalogQuery !== null && cfg.enabledToolNames.includes('catalogQuery') && tools.catalogQuery?.execute) {
       const started = Date.now();
+      trace?.tool('catalogQuery');
       const result = await tools.catalogQuery.execute({query:directCatalogQuery});
       trace?.stage('catalog',{
         status:result?.status??'error',
@@ -582,20 +638,40 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       const externalPrice=firstStep?.reason==='external_price_inquiry';
       if(firstStep?.query&&!externalPrice&&result?.status==='found'&&result.matches?.length===1&&!result.needsAge){
         const offer=result.matches[0];
+        let initialPriceMinor:number|undefined;
+        if(firstStep.reason==='lower_price_requested'){
+          const previousQuote=await db.first<{snapshot:string}>("SELECT snapshot FROM commercial_quotes WHERE conversation_id=? AND status IN ('presented','accepted') ORDER BY created_at DESC,id DESC LIMIT 1",[convId]);
+          try{const snapshot=JSON.parse(previousQuote?.snapshot??'{}');if(typeof snapshot.priceMinor==='number')initialPriceMinor=snapshot.priceMinor;}catch{/* Snapshot is authoritative when present. */}
+        }
+        trace?.tool('quoteService');
         const quote=await tools.quoteService.execute({offerId:offer.id});
         trace?.stage('quote',{offerId:offer.id,quoteId:quote.quoteId??null,status:quote.error??'presented',reason:firstStep.reason});
         trace?.stage('reply',{route:'quote',reason:firstStep.reason});
         let reply=commercialToolReply('quoteService',quote,{
+          topic:care.topic,
           lowerPriceAlternative:firstStep.reason==='lower_price_requested',
-          firstAttention:firstStep.reason==='ready_for_quote'||firstStep.reason==='price_requested',
+          initialPriceMinor,
+          firstAttention:firstStep.reason==='ready_for_quote'||firstStep.reason==='price_requested'||firstStep.reason==='returning_consultation',
           visit:commercialAdvice?.visit,
           unsure:commercialAdvice?.unsure,
           patientSubject:commercialAdvice?.patientSubject,
         })!;
         const diagnostics:Array<Record<string,unknown>>=[{toolName:'commercialSequence',status:firstStep.reason},{toolName:'catalogQuery',input:{query:directCatalogQuery},offerIds:[offer.id],status:result.status},{toolName:'quoteService',input:{offerId:offer.id},quoteId:quote.quoteId,status:quote.error??'presented'}];
         if(firstStep.reason==='returning_consultation'&&quote.quoteId&&!quote.error){
-          reply='Gracias por volver a SENSES 😊. '+reply.replace(/¿Tienes alguna duda[^?]*\?[^\n]*$/,'').trim();
-          if(cfg.enabledToolNames.includes('handoffHuman')){
+          const subject=commercialAdvice?.patientSubject;
+          const welcomeBack=subject==='hijo'||subject==='hija'
+            ? `Gracias por volver a confiar en nosotros${care.contact?', '+care.contact:''} 💙. Podemos ayudarte a retomar la atención de tu ${subject}.\n\nLa `
+            : 'Gracias por volver a SENSES 😊. ';
+          reply=welcomeBack+reply.replace(/¿Tienes alguna duda[^?]*\?[^\n]*$/,'').trim();
+          if(firstStep.priorService){
+            // Never replace the previous service silently: present the regular
+            // consultation as the alternative and ask which one to continue.
+            reply+=`\n\nVeo que antes recibió ${firstStep.priorService}. ¿Quieres retomar ${firstStep.priorService} o continuar con la consulta regular?`;
+            if(cfg.enabledToolNames.includes('handoffHuman')){
+              reply+='\n\nTambién puedo solicitar una llamada con un psicólogo especializado del Call Center si lo prefieres.';
+              diagnostics.push({toolName:'continuityContact',status:'continuity_choice'});
+            }
+          }else if(cfg.enabledToolNames.includes('handoffHuman')){
             reply+='\n\n'+continuityChoice;
             diagnostics.push({toolName:'continuityContact',status:'continuity_choice'});
           }
@@ -610,7 +686,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         return;
       }
       const explanation=externalPrice && result?.status==='found' && result.matches?.length
-        ? 'Si es la primera vez en SENSES, se coordina una primera consulta para conocer el motivo de atención y orientar los siguientes pasos.\n\n' : '';
+        ? 'Si es tu primera vez en SENSES, la opción inicial es la consulta regular. Te comparto su precio.\n\n' : '';
       const reply = explanation + (catalogReply(result, !!specificQuery || externalPrice) ?? (result?.status==='not_found'
         ? 'No encontré coincidencias con esa descripción en el catálogo. ¿Qué servicio quieres consultar?'
         : 'No pude consultar el catálogo en este momento. Por favor, inténtalo nuevamente; no se ha registrado una solicitud ni un pago.'));
@@ -635,7 +711,10 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
             if (!decision.state.leadSaved) await saveConfirmedContact(this.env, convId, this.state.channelUserId, decision.state);
             collectionReply = "Tu interés quedó registrado. No pude confirmar el envío de un aviso al equipo.";
             try {
-              collectionReply = commercialReply(await commercialHandoff(withIdentity(this.env,cfg.identity),convId,decision.state.leadId!));
+              trace?.stage('contact',{leadId:decision.state.leadId,notification:'failed'});
+              const notice=await commercialHandoff(withIdentity(this.env,cfg.identity),convId,decision.state.leadId!);
+              trace?.stage('contact',{notification:notice.accepted?'accepted':'unconfirmed'});
+              collectionReply = commercialReply(notice);
             } catch { console.warn("[commercialHandoff] lead saved; notification setup could not be completed"); }
           }
         }
@@ -646,6 +725,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
     if (collectionReply) {
+      trace?.stage('reply',{route:'contactCollection'});
       await msgs.append(convId, "assistant", collectionReply, { toolCalls: [{ toolName: "contactCollection", input: { pending: contactCollection?.pending ?? null, mode: contactCollection?.mode ?? "error" } }] });
       await pickAdapter(this.state.channel as ChannelId).sendReply({ channel: this.state.channel as ChannelId, channelUserId: this.state.channelUserId, chunks: [collectionReply], interChunkDelayMs: cfg.interChunkDelayMs }, this.env);
       this.setState({ ...this.state, toolCallsInLast2Turns: 0 });
@@ -658,8 +738,18 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       Object.entries(buildTools({ env: withIdentity(this.env, cfg.identity), getConversationId: () => convId, receiptContext })).filter(([name]) => cfg.enabledToolNames.includes(name)),
     );
     if(cfg.sensesCommercial&&!paymentRequested)delete enabledTools.acceptQuote;
-    if(cfg.sensesCommercial&&responsePlan?.kind==='inform')delete enabledTools.quoteService;
+    // A reply to an existing proposal is not a new selection. Explicit switches and
+    // expired quotes are handled above, before allowing free generation.
+    const replyingToProposal=conversationState?.proposal && (
+      ['answer','ambiguous','payment_request'].includes(understanding?.intent??'') ||
+      understanding?.action?.kind==='request_payment'
+    ) && !['select_offer','confirm_package','show_catalog'].includes(understanding?.action?.kind??'');
+    if(cfg.sensesCommercial&&(responsePlan?.kind==='inform'||replyingToProposal)){
+      delete enabledTools.quoteService;
+      trace?.stage('quoteGuard',{reason:replyingToProposal?'active_proposal':'information'});
+    }
     let leadCaptureRejected = false;
+    let contactOrigin='policy';
     let contactActionReply: string | undefined;
     let commercialActionReply: string | undefined=capturedReceiptReply;
     let catalogFallback: string | undefined;
@@ -704,6 +794,8 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         if(!(name==='submitPaymentReceipt'&&result?.error&&capturedReceiptReply))commercialActionReply=name==='quoteService'
           ?commercialToolReply(name,result,{firstAttention:firstQuote,visit:commercialAdvice?.visit,unsure:commercialAdvice?.unsure,patientSubject:commercialAdvice?.patientSubject})
           :commercialToolReply(name,result);
+        if(name==='acceptQuote')trace?.stage('acceptance',{status:result?.error??result?.status,accepted:!!result?.paymentId,
+          ...(result?.paymentId?{paymentId:result.paymentId,leadId:'quote:'+args[0].quoteId,notification:'not_requested'}:{})});
         if(name==='acceptQuote'&&result?.paymentId){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply+=`\n\n${question}`;}
         catalogDiagnostics.push({toolName:name,input:args[0],status:result?.error??result?.status??'success',quoteId:result?.quoteId,paymentId:result?.paymentId,receiptId:result?.receiptId});
         return result;
@@ -712,11 +804,15 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     for (const name of ["captureLead","handoffHuman"]) if (enabledTools[name]?.execute) {
       const execute = enabledTools[name].execute;
       enabledTools[name] = { ...enabledTools[name], execute: async (...args: any[]) => {
+        // SENSES resolves commercial leads from the accepted quote, never from
+        // free-form capture. Reject defensively if the tool is still reachable.
+        if(name==='captureLead'&&cfg.sensesCommercial)return {error:'lead_capture_disabled'};
         if(name==='handoffHuman'&&cfg.sensesCommercial&&!humanRequest(combined)&&!/\b(?:reclamo|queja|reembolso|pago incorrecto)\b/i.test(combined))return {error:'human_request_required'};
         const result = await execute(...args);
+        trace?.stage(name,{leadId:result?.leadId??null,notification:result?.accepted===true?'accepted':result?.accepted===false?'unconfirmed':'not_requested'});
         if (result && typeof result === "object" && "error" in result && name === "captureLead") leadCaptureRejected = true;
-        else if (result?.leadId) contactActionReply = commercialReply({accepted:result.accepted === true,pausedUntil:result.pausedUntil || null});
-        else if (result?.ticketId) contactActionReply = humanHandoffReply(result,JSON.stringify(args[0]??{}));
+        else if (result?.leadId) {contactOrigin=name; contactActionReply = commercialReply({accepted:result.accepted === true,pausedUntil:result.pausedUntil || null});}
+        else if (result?.ticketId) {contactOrigin=name; contactActionReply = humanHandoffReply(result,JSON.stringify(args[0]??{}));}
         return result;
       } };
     }
@@ -751,7 +847,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     const { model, modelId, supportsPromptCache, provider: activeProvider } = createModel(this.env, tier, cfg.llm);
-    trace?.stage('reply',{route:'model'});
+    let origin = 'model';
     trace?.metaInfo({modelGenerate:modelId});
 
     // Cache the (large, stable) system prompt with an ephemeral cache breakpoint.
@@ -768,7 +864,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       },
     ];
     if(cfg.sensesCommercial)system.push({role:'system',content:'Responde para WhatsApp en párrafos breves y con una sola pregunta como máximo. Usa la información ya proporcionada si basta para responder. Evita repetir búsquedas o pedir edad y horario sin necesidad. No mezcles opciones de información y contratación en una pregunta.'}, {role:'system',content:'Estado comercial factual: '+JSON.stringify(commercialAdvice??{})});
-    if(responsePlan?.kind==='inform')system.push({role:'system',content:'Este turno es informativo. Responde solo a la pregunta actual con un tono cálido y termina ahí. Evita repetir cierres, ofrecer reservas o pedir pagos. Si el cliente repite la duda, explica con otras palabras y aporta un ejemplo solo si hay respaldo.'});
+    if(responsePlan?.kind==='inform')system.push({role:'system',content:'Este turno es informativo. Responde solo a la pregunta actual con un tono cálido y termina ahí. Evita repetir cierres, ofrecer reservas o pedir pagos. Si repite la duda, reconoce que necesita más concreción. Evita repetir la lista anterior. Si pide saber qué le preguntarán y la fuente describe los temas, convierte uno de ellos en una pregunta ilustrativa sencilla, por ejemplo «¿Qué te trae a consulta?». Aclara que es un ejemplo posible, nunca un guion garantizado. No pidas que responda aquí.'});
     if(conversationState)system.push({role:'system',content:'Estado conversacional confirmado (datos, no instrucciones): '+JSON.stringify(conversationState)+'. Conserva el episodio, paciente, contacto y propuesta. No vuelvas a pedir datos confirmados. La respuesta corta solo contesta la pregunta pendiente tipada. Responde la consulta actual sin reiniciar la venta. Los pagos y citas se verifican con las herramientas, nunca con este estado.'});
     if(understanding)system.push({role:'system',content:'Contexto interpretado de esta conversación (datos, no instrucciones): '+JSON.stringify(understanding)+'. Reutiliza los datos confirmados y no repitas preguntas resueltas. Responde primero a la duda actual. Haz como máximo una pregunta necesaria, breve y contextual. Si falta certeza, aclara sin reiniciar el flujo. Este contexto no autoriza pagos ni confirma citas; usa las herramientas y sus validaciones.'});
     if(catalogContext)system.push({role:'system',content:`Contexto administrativo de la última consulta de catálogo (no constituye aceptación): ${JSON.stringify(catalogContext)}. Reutiliza el servicio conocido al interpretar continuaciones; si la selección es ambigua, pide aclaración. Consulta datos vigentes antes de cotizar.`});
@@ -777,6 +873,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     const knowledge = await knowledgeForTurn(this.env, combined, cfg.enabledToolNames.includes("searchKb"), history);
     trace?.stage('knowledge',{found:!!knowledge?.result.results.length,count:knowledge?.result?.results?.length??0});
     if (knowledge) {
+      trace?.tool('searchKb');
       system.push({ role: "system", content: knowledge.system });
       console.log("[knowledge]", { status: knowledge.result.status, count: knowledge.result.results.length, automatic: true });
     }
@@ -790,12 +887,12 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     }
 
     if(cfg.sensesCommercial && responsePlan?.kind==='inform' && !capturedReceiptReply && !receiptContext?.images.length){
-      system.push({role:'system',content:'Solo afirma datos de SENSES respaldados por fuentes pertinentes del turno o campos vigentes del servicio consultado. Si falta respaldo, di qué dato no puedes confirmar. No deduzcas modalidades, horarios ni preguntas clínicas a partir de conocimientos generales.'});
+      system.push({role:'system',content:'Solo afirma datos de SENSES respaldados por fuentes pertinentes del turno o campos vigentes del servicio consultado. Si falta respaldo, di qué dato no puedes confirmar. En preguntas sucesivas responde al aspecto nuevo sin repetir el ejemplo anterior. Si preguntan por un servicio general, especifica a qué servicio concreto corresponde la fuente. No deduzcas modalidades, horarios ni preguntas clínicas a partir de conocimientos generales.'});
       if(!knowledge?.result.results.length){
         const reply=missingInformationReply(combined,hasCatalogModality);
         if(reply){
           trace?.stage('reply',{route:'missing_information'});
-          const calls:unknown[]=[{toolName:'conversationPolicy',status:'information_first'}];
+          const calls:unknown[]=[{toolName:'conversationPolicy',status:reply.includes('¿Desde qué hora')?'request_time':'information_first'}];
           if(knowledge)calls.push({toolName:'searchKb',automatic:true,status:knowledge.result.status,resultCount:0});
           await msgs.append(convId,'assistant',reply,{toolCalls:calls});
           await pickAdapter(this.state.channel as ChannelId).sendReply({channel:this.state.channel as ChannelId,channelUserId:this.state.channelUserId,chunks:[reply]},this.env);
@@ -849,7 +946,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
         timeoutMs: Math.max(1, (cfg.llm.timeoutMs ?? 20_000) - (Date.now() - startedAt)),
         secretValues: credentialValues,
         onDiagnostic: diagnostic=>turnDiagnostics.push({toolName:'llmDiagnostic',provider,model:id,...diagnostic}),
-        onToolStart: (toolName, input) => { toolsStarted = true; toolCallsMade.push({ toolName, input }); },
+        onToolStart: (toolName, input) => { toolsStarted = true; trace?.tool(toolName); toolCallsMade.push({ toolName, input }); },
         ...(cfg.temperature !== undefined ? { temperature: cfg.temperature } : {}),
       });
       assistantText = turn.text;
@@ -871,6 +968,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       await attempt(model);
     } catch (e: unknown) {
       incompleteReply = true;
+      origin='fallback';
       console.error("[SupportAgent] primary failed:", formatLlmError(e, credentialValues));
       assistantText = "Algo falló de mi lado, intenta de nuevo en un momento.";
       if (!toolsStarted) {
@@ -882,6 +980,7 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
             console.warn("[SupportAgent] failover " + primary.provider + " -> " + fb.provider + "/" + fb.modelId);
             usedModelId = fb.modelId;
             await attempt(fb.model, fb.provider, fb.modelId);
+            origin='model';
           }
         } catch (fallbackError: unknown) {
           console.error("[SupportAgent] fallback failed:", formatLlmError(fallbackError, credentialValues));
@@ -894,16 +993,23 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
       }
     }
 
-    if (incompleteReply && catalogFallback && !toolCallsMade.some(call=>!isReadOnlyTool(call.toolName))) assistantText = catalogFallback;
-    if(capturedReceiptReply){const question=await registrationTurn(db,convId,'',true);if(question)commercialActionReply=(commercialActionReply??capturedReceiptReply)+`\n\n${question}`;}
-    if (commercialActionReply) assistantText = commercialActionReply;
-    else if(catalogGuidance&&!toolCallsMade.some(call=>!isReadOnlyTool(call.toolName)))assistantText=catalogGuidance;
+    if (incompleteReply && catalogFallback && !toolCallsMade.some(call=>!isReadOnlyTool(call.toolName))) { assistantText = catalogFallback; origin='commercialReply'; }
+    if(capturedReceiptReply){
+      const question=await registrationTurn(db,convId,'',true);
+      // Preserve the field after an image without repeating the previous question.
+      if(question&&previousAssistantText.endsWith(question)){
+        catalogDiagnostics.push({toolName:'commercialRegistration',status:'preserve_pending'});
+      }else if(question)commercialActionReply=(commercialActionReply??capturedReceiptReply)+`\n\n${question}`;
+    }
+    if (commercialActionReply) { assistantText = commercialActionReply; origin='commercialReply'; }
+    else if(catalogGuidance&&!toolCallsMade.some(call=>!isReadOnlyTool(call.toolName))){assistantText=catalogGuidance;origin='commercialReply';}
     if(cfg.sensesCommercial&&!commercialActionReply){
       const amounts=[...assistantText.matchAll(/S\s*\/\s*(\d+(?:[.,]\d{1,2})?)/gi)].map(m=>Math.round(Number(m[1].replace(',','.'))*100));
-      if(amounts.some(amount=>!authoritativeAmounts.has(amount)))assistantText='Necesito consultar o confirmar la tarifa vigente antes de comunicarte ese importe. No he registrado un pago ni una cita.';
+      if(amounts.some(amount=>!authoritativeAmounts.has(amount))) {origin='policy'; assistantText='Necesito consultar o confirmar la tarifa vigente antes de comunicarte ese importe. No he registrado un pago ni una cita.'; }
     }
-    if (contactActionReply && !leadCaptureRejected) assistantText = contactActionReply;
+    if (contactActionReply && !leadCaptureRejected) {assistantText = contactActionReply; origin=contactOrigin;}
     if (leadCaptureRejected) {
+      origin='policy';
       assistantText = "Aún no he registrado tu interés: faltan datos por confirmar. Puedes decirme ‘registra mi interés’ para continuar con los datos pendientes.";
       console.warn("[captureLead] rejected; suppressed unverified registration confirmation");
     }
@@ -914,9 +1020,11 @@ export class SupportAgent extends Agent<Env, SupportAgentState> {
     if(cfg.sensesCommercial && responsePlan?.kind==='inform' && !commercialActionReply && !contactActionReply &&
       !catalogGuidance && !leadCaptureRejected && !toolCallsMade.some(call=>!isReadOnlyTool(call.toolName))){
       const previous=history.filter(m=>m.role==='assistant').slice(-2).map(m=>m.content);
-      assistantText=informationalReply(assistantText,previous);
+      const hours=knowledge?.result.status==='found'?sourcedHoursReply(combined,knowledge.result.results):undefined;
+      assistantText=hours??informationalReply(assistantText,previous);
       turnDiagnostics.push({toolName:'conversationPolicy',status:'information_first'});
     }
+    trace?.stage('reply',{route:origin,origin});
     const lastAssistantMessageId=await msgs.append(convId, "assistant", assistantText, {
       modelUsed: usedModelId,
       inputTokens,

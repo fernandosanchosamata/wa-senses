@@ -21,7 +21,7 @@ const mapping = {
  'ca12a8db-ce14-4313-a835-c551248e86ed':'profesionales',
 };
 // Exact allowlist: never select all settings, since legacy credentials may exist.
-const keys=['business_context','custom_instructions','system_prompt_override',
+const keys=['business_hours_v1','business_context','custom_instructions','system_prompt_override',
  'commercial_payment_instructions','commercial_payment_recipient','senses_safety_message',
  'bot_name','business_name','business_timezone','tone','escalation_keywords',
  'disabled_tools','learned_lessons','buffer_seconds','max_chunks','inter_chunk_delay_ms',

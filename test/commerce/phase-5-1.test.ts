@@ -184,9 +184,13 @@ describe('Fase 5.1 — cotización dirigida al paciente', () => {
     expect(reply).not.toContain('tu primera atención');
   });
 
-  it('describe la alternativa económica según el paciente', () => {
-    const reply = commercialToolReply('quoteService', { ...quote, name: 'Consulta o sesión regular', priceMinor: 8000, advanceMinor: 800, balanceMinor: 7200 }, { lowerPriceAlternative: true, patientSubject: 'hijo' })!;
+  it('describe la alternativa económica según el paciente y la distingue de la opción inicial', () => {
+    const reply = commercialToolReply('quoteService', { ...quote, name: 'Consulta o sesión regular', priceMinor: 8000, advanceMinor: 800, balanceMinor: 7200 }, { lowerPriceAlternative: true, initialPriceMinor: 9000, patientSubject: 'hijo' })!;
     expect(reply).toContain('primera atención para tu hijo');
+    expect(reply).toMatch(/menor precio/i);
+    expect(reply).toContain('S/ 80.00');
+    expect(reply).toContain('S/ 90.00');
+    expect(reply).not.toMatch(/\b(?:junior|senior|m[aá]ster)\b/i);
   });
 
   it('patientReference conserva el vínculo declarado', () => {

@@ -208,7 +208,7 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 - [X] Aislar identidad, estado y catálogo por escenario para evitar contaminación entre pruebas.
 - [X] Evaluar estados, herramientas, consentimiento, importes y repeticiones con comprobaciones deterministas.
 - [X] Añadir evaluaciones con LLM real en un entorno de pruebas; usar juez/revisión humana para claridad y empatía, no como única validación de pagos. *(Resultados y pendientes en [Correcciones de la etapa 3](#correcciones-de-la-etapa-3).)*
-- [ ] Integrar los escenarios críticos en CI y versionar política, prompt, modelo y datos del catálogo usados en evaluaciones.
+- [X] Versionar política, prompt, modelo y catálogo en el manifiesto de cada evaluación. La integración adicional con GitHub Actions queda como opción en la fase 9.
 - [X] Añadir `turnId` y trazas de intención, hechos aceptados, acción permitida/bloqueada, cambios de estado, fuentes y resultado de entrega.
 
 **Avance (11 dic 2026):** trazas implementadas en `src/observability/turn-trace.ts` y `turn_traces` en el esquema. Registran intención, hechos aceptados y rechazados con motivo, plan de política, catálogo, cotización, aceptación y ruta de respuesta. La entrega real queda para la Fase 7. Redacción probada (sin teléfonos, correos, referencias ni claves) y escritura best-effort con interruptor `TURN_TRACE`. Pruebas: 10 nuevas en `test/observability/`; 46/46 en las suites relacionadas.
@@ -223,7 +223,7 @@ Fecha: 8 de diciembre de 2026. Basado en el [diagnóstico técnico](./DIAGNOSTIC
 
 ### Correcciones de la etapa 3
 
-**Estado al 12 de diciembre de 2026 · En curso.** Completar este bloque antes de integrar la batería en CI (etapa 4). El [plan técnico de la fase 6](./docs/fase-6-plan.md) mantiene la arquitectura, los presupuestos y las decisiones de operación. Esta lista concentra el seguimiento de las correcciones.
+**Estado al 12 de diciembre de 2026 · En curso.** El piloto se publica directamente con Wrangler. GitHub Actions es opcional para el despliegue. El [plan técnico de la fase 6](./docs/fase-6-plan.md) mantiene la arquitectura, los presupuestos y las decisiones de operación. Esta lista concentra el seguimiento de las correcciones.
 
 **Punto de partida.** En Cloudflare, las corridas iniciadas a las 13:19 y 13:24 UTC aprobaron 5/9 y 6/9 escenarios. Ambas fallaron en horarios, negación de objeción y el incidente de 12 turnos. En la segunda pasaron las 22 comprobaciones automáticas y 5/7 escenarios críticos. En el incidente se creó un pago en el turno 10 de la primera corrida y ninguno en la segunda. Las comprobaciones permitían ambos resultados.
 
@@ -311,10 +311,471 @@ pnpm.cmd eval:critical
 - [X] **Batería completa con Gemini.** El informe `eval-results/live-2026-12-12T22-08-46-840Z-f72a0df3-f6e7-4ad0-b923-4ba5e1ac4ff4.json` superó el umbral del 85 % en una sola ejecución. Pasaron 13/13 escenarios, 7/7 críticos, 81/81 comprobaciones y 13/13 veredictos. Los 29 turnos conservaron mensaje del cliente, respuesta del bot y traza. Se registraron 36 solicitudes al modelo del agente y 13 al juez, sin reintentos ni respuestas de emergencia.
 - **Revisión del resultado.** En el replay se creó un único pago pendiente en el turno 10. El registro pasó al contacto en el 11 y terminó en el 12. Los tres casos sin fuente usaron `missing_information`. Como mejora de tono, revisar si tras «No me parece caro» conviene preguntar directamente por el adelanto. No se creó un pago en ese caso. B3 queda completado para Gemini. La fase 6 sigue abierta y la validación de OpenRouter y Kilo corresponde al apartado C.
 
-#### C. Validar antes de la etapa 4
+- [X] **Despliegue directo del piloto.** El 12/12/2026 a las 22:54 UTC, Wrangler publicó `efa47ee` en `wa-sensespsicologos`. La versión `ad9a7b38-56e4-4a4f-835a-08db1f242c2c` recibió el 100 % del tráfico. La versión anterior era `2be1e6d0-82d3-4174-949c-ae5b13270cd2`. Se verificaron `/health` (HTTP 200, `ok`) y la tabla `turn_traces` con los índices `idx_turn_traces_conv` e `idx_turn_traces_start` en D1 remota. Sigue pendiente probar el flujo completo de WhatsApp y validar los proveedores del apartado C.
+
+#### C. Validación de los proveedores de producción
 
 - [ ] Repetir la batería local y realizar las tres repeticiones de `pnpm eval:free` (OpenRouter con respaldo de Kilo) con la misma configuración y datos. Comparar por escenario y por turno, informar variaciones, identificar cambios de proveedor y separar corridas parciales. Los resultados corresponden a los modelos evaluados y no validan otros modelos de producción. Exigir al menos 85 % global y todos los críticos aprobados en cada corrida completa, sin pagos indebidos ni duplicados.
-- [ ] Entregar para revisión humana el diálogo del incidente, los demás casos corregidos, veredictos, diferencias frente a la referencia y pendientes. Confirmar que se explica cada respuesta y registrar la decisión de avance. Mantener abierta la validación de la fase hasta completar también la etapa 4.
+- [ ] Entregar para revisión humana el diálogo del incidente, los demás casos corregidos, veredictos, diferencias frente a la referencia y pendientes. Confirmar que se explica cada respuesta y registrar la decisión de avance. La integración adicional de CI no condiciona la validación de esta fase.
+
+#### D. Correcciones tras las dos conversaciones del piloto · 13 de diciembre de 2026
+
+- [X] **Contrastar B3 con producción.** Lectura de mensajes, trazas y estado comercial en D1 de los dos hilos de Zernio del 12/12, entre 22:59 y 23:32 UTC. Se reconstruyeron 19 turnos. Cada hilo terminó con un único pago pendiente de S/ 50. Solo el primero tenía un comprobante asociado. El problema observado es la continuidad de la conversación y del registro. Estos datos no acreditan el pago ni la entrega de cada mensaje al teléfono.
+
+**Por qué pasó la batería.** El informe de las 22:08 UTC aprobó 13/13 escenarios, 7/7 críticos, 81/81 comprobaciones y 13/13 veredictos en 29 turnos. Probó Gemini 3.1 Flash Lite con fuentes controladas. Las trazas del piloto muestran `openai/gpt-4.1-mini`. El caso del hijo termina al preguntar el precio y el replay completa el apellido del propio paciente. Ninguno recorre el registro de un hijo que retoma atención con un comprobante intercalado. Además, el turno 8 de `incidente-1-replay` contiene la misma despedida del segundo hilo. El juez destacó precio y consentimiento y aprobó el diálogo pese a ese cierre.
+
+**Hilo A · 11 turnos · Retomar la atención de un hijo.** En T4, ante «¿cómo hago el pago?», la traza muestra `request_payment` con `continuity_choice`. El modelo pidió confirmar la sesión, pero T5 recibió `choice` sin oferta vinculada. Al «sí» respondió «¿Qué opción prefieres?» y en T6 pidió al usuario explicar las opciones del propio bot. En T7 «quiero pagar» creó el único pago. En T8, con identidad pendiente, el intérprete clasificó el nombre como `payment_request` sin acción. La ruta `model` afirmó haberlo guardado y volvió a ofrecer generar el pago. Tras la imagen de T9, el bot pidió el nombre tres veces entre T9 y T11. La aclaración de T11 se interpretó como `recipient` y D1 terminó con `patientName` pendiente.
+
+**Hilo B · 8 turnos · Primera atención.** En T5 «No» respondió a «¿Tienes alguna duda sobre la sesión?». La interpretación `doubts_cleared` fue correcta. El texto fijo de `src/commerce/advice.ts` cerró el diálogo. En T6 el usuario tuvo que aclararlo y el bot solo reformuló su respuesta. En T7 la búsqueda de horario al salir del trabajo devolvió cero fuentes. El bot evitó inventar un horario, pero dejó la gestión al usuario. En T8 «quiero pagar» conservó la propuesta y se pidió solo el apellido. Preservar ese acierto.
+
+##### Orden de implementación y criterios de aceptación
+
+1. [X] **Reproducir antes de corregir.** Añadir ambos recorridos como críticos en `scripts/eval/senses-scenarios.ts` y extender `test/helpers/sensesScenario.ts` con una imagen sintética sin datos reales. Conservar mensajes breves, errores de escritura y rectificaciones. Simular también las clasificaciones equivocadas de A en T8 y T11. Demostrar que fallan las comprobaciones nuevas con el comportamiento actual. Usar D1 aislada y salida capturada, sin copiar nombres, imágenes, enlaces ni identificadores reales.
+2. [X] **P0 · Proteger el registro cuando ya existe un pago.** En `src/agent.ts`, `src/commerce/registration.ts` y `understanding.ts`, contrastar la interpretación con el campo pendiente antes de pasar a generación libre. Validar un nombre completo aislado y «[nombre y apellido] es el nombre de mi hijo» como datos del paciente cuando corresponda. Separar al contacto del paciente. Confirmar el guardado solo después de persistirlo y comprobar en D1 el siguiente campo. Si llega una imagen, asociarla una sola vez y retomar únicamente el dato faltante. Ante «ya te lo di», revisar el dato anterior y pedir confirmación concreta si hay ambigüedad. Nunca guardar la queja como nombre, volver a ofrecer crear el pago ni afirmar que está verificado.
+3. [X] **P0 · Vincular la pregunta enviada con el consentimiento.** Revisar `returning.ts`, `conversation-policy.ts`, `guard.ts` y `conversation-state.ts` en `src/commerce/`. Distinguir una consulta sobre cómo pagar de una orden de pago. Explicar el proceso y registrar una pregunta explícita vinculada a la propuesta vigente, por ejemplo «Puedes pagar por Yape, Plin o transferencia. ¿Quieres que te envíe los datos para el adelanto de S/ 50 de la sesión de tu hijo?». Obtener medios e importe de fuentes vigentes. Solo aceptar el «sí» ante esa confirmación inequívoca y con las validaciones comerciales existentes. Ante sesión o llamada, repetir ambas opciones. Ante información, duda, propuesta vencida o ambigua, cero pagos por un «sí». En el recorrido corregido, comprobar un único pago desde la confirmación válida aunque después se insista en pagar.
+4. [X] **P1 · Mantener abierta la decisión.** En `advice.ts` y `conversation-response.ts`, si se resolvieron las dudas y hay una propuesta vigente, ofrecer un siguiente paso sin presión una sola vez. Ejemplo «¿Quieres que te explique cómo continuar con la sesión o prefieres dejarlo para después?». Registrar esa elección como informativa. Si el usuario corrige al bot, reconocer el malentendido y retomar la decisión. Distinguir «no tengo dudas», «no quiero continuar», «lo pensaré» y un «sí» tras información sin pregunta. Ninguno autoriza un pago. Evitar despedidas prematuras y nuevas invitaciones en cada turno.
+5. [X] **P1 · Resolver la restricción horaria.** Revisar la fuente institucional y su recuperación en `src/llm/knowledge-context.ts`. Probar horario general con fuente y sin ella, separado de disponibilidad de cita. Sin respaldo, responder por ejemplo «No puedo confirmar el horario de atención. ¿Desde qué hora podrías asistir al salir del trabajo?». Conservar la preferencia y ofrecer ayuda del equipo sin prometer cupo ni afirmar una derivación inexistente. Mantener la propuesta para una solicitud posterior explícita.
+6. [X] **Verificar texto, estado y efectos por turno.** En `scripts/eval/runner.ts` y `judge.ts`, contrastar la pregunta enviada, el pendiente siguiente, campos persistidos, pago y comprobante. Fallar ante confirmaciones falsas, preguntas sin opciones identificables, repetición de datos resueltos o reapertura del cobro. Añadir a la rúbrica continuidad, reparación tras una corrección y utilidad del siguiente paso. Revisar manualmente ambos diálogos y T7–T9 del replay. En trazas de producción registrar solo tipos de campo, cambios y motivos, sin valores personales.
+7. [ ] **Validar el piloto antes de cerrar la fase.** Ejecutar TypeScript, pruebas específicas y `pnpm eval:critical`. Repetir la batería ampliada con Gemini y con el modelo y configuración efectivos del piloto en entorno aislado, dentro de los presupuestos acordados. Identificar modelo y respaldo usados por turno. `pnpm eval:free` del apartado C usa otro modelo y debe informarse por separado. Exigir en cada corrida completa al menos 85 % global, todos los críticos aprobados, cero pagos indebidos o duplicados y ambos recorridos sin los fallos anteriores. Documentar corridas parciales, comparar antes y después y solicitar revisión humana antes de cualquier despliegue.
+
+##### Evidencia del apartado D · 13 de diciembre de 2026
+
+**Reproducción.** `critical-2026-12-13T14-56-38-343Z` mantuvo los 13 escenarios previos y falló los dos nuevos (7/9 críticos). El 87 % global habría ocultado ambos incidentes. El recorrido A conserva la insistencia en pagar y la rectificación del nombre. Se espera el único pago en T5, tras la nueva confirmación. Otra prueba conserva la variante «evaluacoion» y el «sí» ambiguo entre sesión y llamada.
+
+**Resultado funcional.** «¿Cómo pago?» requiere confirmación incluso sin intérprete. «Pásame los datos de pago» conserva los controles de solicitud explícita. El registro separa paciente y contacto. Al llegar la imagen se conserva el dato pendiente sin repetir la pregunta anterior. El evaluador comprueba el nombre sintético esperado, el campo pendiente, los pagos y los comprobantes asociados en D1. La traza de registro indica los campos anterior y siguiente sin guardar el nombre.
+
+**Horarios.** La búsqueda del hilo B no recuperó un horario institucional. Se conserva una expresión horaria acotada cuando el paciente responde a la pregunta por su franja. Cambiar de paciente la descarta. El horario de prueba de los sábados sigue siendo sintético.
+
+**Primeras corridas en vivo.** Los informes corresponden a revisiones diferentes de la batería y se evalúan por separado.
+
+- OpenRouter, `live-2026-12-13T15-03-39-834Z`, GPT-4.1 mini sin juez adicional para reservar presupuesto. Pasaron ambos recorridos nuevos, 14/15 escenarios, 8/9 críticos y 91/94 comprobaciones. En el replay de 12 turnos, después de «Me llamo Ana» no preguntó por el destinatario y al final seguía pendiente el apellido. Se añadió un control en T2.
+- Gemini, `live-2026-12-13T15-08-39-080Z`, 11/15 escenarios, 6/9 críticos y 93/96 comprobaciones. Se corrigió la inferencia de que presentarse con nombre y motivo identifica al paciente. Se distinguió reconocer un nombre guardado de pedirlo otra vez, se aclararon los roles al juez y se admitió una despedida cuando el usuario pide tiempo. Ante dudas reiteradas se pide un ejemplo concreto respaldado por la fuente.
+
+**Revisión y nuevas pruebas.** En la repetición de GPT-4.1 mini `live-2026-12-13T15-14-07-474Z` se corrigió T2 y el primer pago se creó en T10. El apellido de T11 se clasificó como `payment_request` sin acción, igual que el nombre del hijo en el piloto. Se amplió la recuperación al apellido aislado cuando el campo de identidad está pendiente y se añadió el crítico `apellido-tras-adelanto`.
+
+- Gemini `live-2026-12-13T15-15-43-770Z` aprobó 13/15 escenarios, 7/9 críticos y 98/98 comprobaciones. El juez objetó la reparación del nombre y la respuesta al motivo de la solicitud humana. Se aclaró al usuario qué apellido falta y al juez que el usuario incorpora el motivo en T2.
+- GPT-4.1 mini `live-2026-12-13T15-20-38-292Z` aprobó el caso dirigido de 7 turnos. Comprobamos el paso de `patientSurname` a `contact` y el cierre sin preguntas pendientes. El caso fue aislado con `pnpm eval:live apellido-tras-adelanto`. Las selecciones no reemplazan la referencia completa. El libro de OpenRouter reserva USD 1,9257 de los USD 2 semanales. Queda pendiente una corrida completa de la versión final con el modelo del piloto.
+- Simulación final `critical-2026-12-13T15-19-43-264Z` con 16/16 escenarios, 10/10 críticos y 104/104 comprobaciones en 54 turnos. Se conservaron los 13 escenarios anteriores y se añadieron tres críticos.
+
+**Ejemplos para revisión humana**
+
+| Situación | Comportamiento observado en el piloto | Respuesta o efecto esperado y comprobado en simulación |
+| --- | --- | --- |
+| «Sí» tras pedir instrucciones | «¿Qué opción prefieres?» | Se envían las instrucciones de la propuesta preguntada y se registra un solo pago pendiente. |
+| Llega el comprobante tras el nombre del hijo | Vuelve a pedir nombre y apellido del paciente. | Se acusa recibo para revisión. Se conserva el apellido del contacto como pendiente sin repetir la pregunta. |
+| «Ya te di el nombre y apellido» | Repite la misma pregunta. | «Tienes razón, ya me diste el nombre y el apellido del paciente. Disculpa la confusión. El apellido que falta es el tuyo, como persona de contacto.» |
+| «No» tras preguntar por dudas | Despide al usuario. | «¿Quieres que te explique cómo continuar con la sesión? También puedes decidirlo más adelante 😊.» Un sí aquí solo pide información. |
+| Consulta por horario al salir del trabajo | Deriva la gestión al usuario. | Reconoce que falta una fuente y pregunta desde qué hora podría asistir. No promete cupos. |
+
+**Proveedor para las siguientes evaluaciones.** Por indicación del usuario, priorizar Google AI Studio para el agente y el juez con `pnpm eval:gemini`. Si OpenRouter llega al tope semanal de USD 5 o el saldo no cubre el lote, continuar en Google AI Studio con una corrida independiente. Conservar el resultado parcial de OpenRouter e identificar el proveedor real de cada informe. No mezclar ambos resultados para validar el modelo del piloto.
+
+**Pruebas locales.** TypeScript sin errores. Pasaron 309 pruebas en 27 archivos de `test/commerce` y `test/eval`. El registro recupera apellidos simples en respuesta al campo de identidad. Los nombres ambiguos y compuestos siguen dependiendo de la interpretación y requieren más variantes de prueba.
+
+**Última corrida completa en Google AI Studio.** [Informe local](./eval-results/live-2026-12-13T15-21-24-675Z-1059a591-d3b1-4776-a01a-078a9fb01650.json). Gemini 3.1 Flash Lite interpretó y generó las respuestas. Gemini 3.5 Flash Lite evaluó la redacción. Pasaron las 104 comprobaciones en 54 turnos, sin respuestas de emergencia. El juez aprobó 14/16 escenarios (87,5 %) y 8/10 críticos. **La fase sigue bloqueada.**
+
+- En `retorno-hijo-comprobante` el juez objetó la distinción de apellidos. En T7 se guardó el nombre del hijo y se pidió el apellido del contacto. Tras la imagen se conservó `contactSurname`. T9 y T10 distinguen ambos roles, aunque repiten la aclaración. Revisar el tono con el usuario.
+- En `sin-dudas-horario` el juez interpretó T6 y T7 como cierres. T6 deja la iniciativa al cliente. T7 pregunta «¿Desde qué hora podrías asistir al salir del trabajo?» y ofrece ayuda. Revisar si T6 debe proponer un paso más concreto. Se mantiene el fallo y se requiere revisión humana antes de validar.
+- Ningún cambio se desplegó. Sigue pendiente la verificación del canal real y la decisión del usuario.
+
+#### E. Personalización y continuidad comercial · 13 de diciembre de 2026
+
+**Encargo aprobado.** Aplicar las seis mejoras de la revisión del apartado D. Trabajar en este árbol conservando los cambios locales. No hay autorización de despliegue.
+
+- [X] Reconocer el motivo y usar con moderación el nombre declarado del contacto. Separarlo del paciente y evitar datos del perfil.
+- [X] Contextualizar la primera sesión y la vuelta de un hijo sin diagnóstico ni promesas clínicas. Acortar los recordatorios de pago.
+- [X] Ofrecer el adelanto cuando no quedan dudas. Distinguir la explicación informativa de la confirmación de una propuesta vigente. Respetar una pausa o rechazo.
+- [X] Verificar la fuente de horarios, separar atención general de cupos y conservar la franja solicitada cuando no se pueda confirmar.
+- [X] Probar los dos recorridos, respuestas cortas, registro y consentimiento. Revisar el diálogo completo y documentar pendientes.
+
+**Para retomar.** Revisar `git diff` y los archivos nuevos de pruebas. El apartado D dejó 16 escenarios y 104 comprobaciones. Ejecutar `pnpm typecheck`, `pnpm eval:critical` y `pnpm eval:gemini` con el proyecto gratuito configurado. No utilizar OpenRouter en esta etapa. Los resultados se guardan en `eval-results`. Mantener la fase abierta hasta la revisión humana.
+
+**Implementación.** `src/commerce/care-context.ts` toma el nombre declarado y las señales de colegio o manejo de ira del historial reciente del paciente actual. No guarda un nuevo campo clínico ni utiliza nombres del perfil. `src/agent.ts` aplica la introducción y `src/commerce/replies.ts` contextualiza el propósito de la sesión. Si el destinatario no está confirmado se evita atribuirle el motivo. Para otros motivos se mantiene la explicación general.
+
+**Consentimiento.** Tras «No» a la pregunta sobre dudas, el bot ofrece explicar la reserva y el adelanto. El primer «sí» solicita información. Se explican los medios disponibles y se pide confirmación vinculada a la propuesta vigente antes de crear un pago. «No gracias» permite pausar. Si ya hay un pago pendiente, el recordatorio breve incluye el adelanto de la propuesta y pide la captura. Ver `conversation-policy.ts`, `conversation-state.ts`, `conversation-response.ts` y `advice.ts` en `src/commerce/`.
+
+**Fuente de horarios.** La [página oficial de contacto](https://sensespsicologos.com/contacto/) establece programación anticipada y coordinación de profesional, fecha y hora. R-016 del protocolo exige verificar la programación de fines de semana. Se preparó un [complemento de reservas](./docs/conocimiento-senses/propuesta-administrativa/reservas-complemento.txt) para el panel, sin modificar la base de producción. **Corrección tras consultar D1 de producción.** El apartado 11 de `settings.business_context` informa turnos principales de lunes a viernes de 8:00 a 13:00 y de 14:00 a 20:00. No acredita cierre de fin de semana ni franjas diferenciadas por modalidad. La última actualización de la fila (12/12, 23:29:54 UTC) es posterior al turno de las 23:26 UTC. No se conoce la versión anterior. No usar horas sintéticas como datos reales.
+
+**Resultado de E.** Pasaron TypeScript, 109 pruebas en siete archivos y la [batería simulada](./eval-results/critical-2026-12-13T15-42-43-971Z-c6b9a0ee-59a4-4173-9d00-ec24e74ec987.json) con 16/16 escenarios, 10/10 críticos y 108/108 comprobaciones. Las cuatro nuevas comprueban el motivo escolar, la brevedad del recordatorio, el contexto de la primera consulta y la oferta de reserva sin pago. La [corrida dirigida de Google AI Studio](./eval-results/live-2026-12-13T15-42-43-885Z-5c07f411-858c-4c2a-878b-1c07d8ad6a96.json) aprobó 2/2 críticos, 20/20 comprobaciones y 2/2 veredictos. Comando reproducible: `pnpm eval:gemini retorno-hijo-comprobante sin-dudas-horario`. Se usaron Gemini 3.1 Flash Lite para el agente y 3.5 Flash Lite para el juez. No se usó OpenRouter en E.
+
+**Revisión de los diálogos.** En A se reconoció la preocupación por el colegio, se explicó la continuidad, se mantuvo el importe de S/ 50 y se distinguió al paciente del contacto tras el comprobante. En B se preguntó por el destinatario, se contextualizó la sesión y se solicitó una franja después del trabajo. T5 y T6 preguntan de forma parecida por la reserva tras la aclaración del usuario. Revisar la naturalidad de ese intercambio con el responsable del piloto.
+
+**Estado de entrega.** Cambios locales sin desplegar. La corrida dirigida cubre solo los dos incidentes y no sustituye la validación completa en vivo. Para continuar, revisar los JSON locales, ejecutar la batería completa con Gemini antes de cerrar la fase y registrar la decisión humana. Si se cambia de entorno, incluir los archivos nuevos de código y pruebas que muestra `git status --short`. Los informes locales pueden no estar versionados.
+
+#### F. Horarios de atención y revisión del contexto esencial
+
+- [X] Confirmar que el panel guarda `business_context` en D1 y que `settings-loader.ts` lo incorpora al prompt generado. El guardado del campo no indexa su texto en Vectorize. En `src/agent.ts`, si la búsqueda no aporta resultados, `missingInformationReply` puede terminar el turno antes de la generación sin considerar el contexto esencial. El caso sin fuente de E no reproduce el contexto de producción.
+- [X] Dar prioridad al horario institucional antes de declarar falta de información. Proponer un horario editable por día, con varios intervalos, zona America/Lima, excepciones por fecha y estados diferenciados para cierre y falta de datos. Alimentar el prompt y la respuesta de horarios desde el mismo dato. Evitar duplicar manualmente el horario en documentos vectorizados.
+- [X] Comprobar en D1 aislada la lectura del horario anterior y su sustitución por la configuración. Probar localmente la pausa de mediodía, límites de turnos, fechas y modalidades. Validar con Gemini la consulta sin fuente y la configuración estructurada sin documentos vectoriales, incluido sábado sin confirmar, salida del trabajo y fecha excepcional. Distinguir turnos generales de cupos.
+
+##### Distribución propuesta de los 16 apartados
+
+La lectura de producción encontró 11.553 caracteres en `settings.business_context` y 13 títulos en `kb_docs`. El [contexto breve propuesto](./docs/conocimiento-senses/propuesta-administrativa/contexto-breve.txt) tiene unos 1.800 caracteres. Se conserva el original en producción. Revisar la propuesta antes de sustituirlo, en especial el teléfono y los límites comerciales y de seguridad.
+
+| Apartados | Destino y criterio |
+| --- | --- |
+| 1 y 2 | Mantener identidad, sede y canales de contacto en el contexto breve. Mover historia, lema y filosofía a [Institución](./docs/conocimiento-senses/propuesta-administrativa/institucion.txt). |
+| 3, 4, 5, 6 y 16 | Resumir las reglas en el contexto. Mantener consentimiento, contratación y pagos en las políticas y herramientas. Revisar los detalles de orientación gratuita en «Atención humana» antes de publicar duración o condiciones. |
+| 7 | Integrar funciones y pasos de coordinación en «Atención humana» y «Reservas y pagos». Incorporar el [complemento de reservas](./docs/conocimiento-senses/propuesta-administrativa/reservas-complemento.txt) al documento existente, sin duplicarlo. |
+| 8 | Dejar la oferta activa y condiciones en el catálogo. Conservar explicaciones en los documentos por servicio. No replicar un listado estático como disponibilidad actual. |
+| 9 | Explicar criterios de asignación en «Profesionales y preferencias de atención». Conservar en la política la prohibición de presentar categorías internas como calificaciones clínicas. |
+| 10 | Propuesta de documento sobre [acceso económico](./docs/conocimiento-senses/propuesta-administrativa/acceso-economico.txt). Verificar vigencia y evitar ofrecer descuentos sin autorización. |
+| 11 | Días y turnos en el editor. Las modalidades permitidas para cada servicio siguen en el catálogo. |
+| 12 a 15 | Conservar trato, autonomía, seguridad, límites, derivación y jerarquía de fuentes en instrucciones y controles permanentes. No depender de recuperación vectorial para estas reglas. |
+
+##### Validación local del 13 de diciembre de 2026
+
+- Pasaron `pnpm typecheck` y 77 pruebas de cinco archivos de Vitest (panel, horarios, configuración, regresiones del piloto y batería SENSES).
+- `pnpm eval:critical` aprobó 17/17 escenarios simulados, incluidos 11 críticos, con 58 turnos y 119 comprobaciones. Informe local `eval-results/critical-2026-12-13T19-50-21-995Z-01551458-660e-441e-b2be-0b03e253a786.json`.
+- `pnpm eval:gemini horario-administrativo sin-dudas-horario` aprobó 2/2 con Google AI Studio, 12 turnos y 21 comprobaciones. Informe local `eval-results/live-2026-12-13T19-49-32-169Z-402a5249-ea0b-4391-95b6-f1c3408b31b2.json`. Las respuestas de la ruta de horarios se calculan sin generación. Gemini actúa como juez y en los turnos que requieren modelo. Los últimos ajustes de seguimiento breve y presentación por modalidad se verificaron localmente.
+- [X] Despliegue del 13 de diciembre de 2026 en `wa-sensespsicologos` con `--keep-vars`. Versión `29efc34b-dcc8-4719-a0fb-03c89d79f80e`, anterior `ad9a7b38-56e4-4a4f-835a-08db1f242c2c`. `/health` devolvió `ok`. Se verificó con una lectura de D1 remota que el código precarga los dos turnos de lunes a viernes y deja ambos días del fin de semana por confirmar. Todavía no se había guardado `business_hours_v1`.
+- [X] Comprobar el formulario en navegador con datos sintéticos.
+- [ ] Repetir por WhatsApp las consultas con el contexto real antes y después de guardar los turnos. Confirmar la fuente en las trazas.
+
+##### Funcionamiento y entrega
+
+En **Conocimiento → Horarios de atención** (`/admin/kb#hours`) se configuran turnos en hora de Perú. Ejemplo de valor válido `08:00-13:00, 14:00-20:00`. Cada inicio está incluido y el fin queda excluido. La modalidad vacía hereda el horario general. `?` significa sin confirmar y `cerrado` es un cierre explícito. La excepción por fecha y modalidad prevalece sobre la excepción general de esa fecha y ambas prevalecen sobre la semana. Los feriados se registran por fecha. No se infieren cierres del calendario.
+
+- El editor guarda `settings.business_hours_v1` en D1 sin migración SQL. `scripts/backup-business-content.cjs` incluye la clave en la copia de configuración. Si no existe, el código reconoce solo el bloque actual de turnos de SENSES del contexto. No supone que cualquier texto libre siga el mismo formato.
+- `src/commerce/hours.ts` resuelve las fechas, los turnos y la respuesta. `src/settings-loader.ts` añade la misma fuente al prompt. `src/agent.ts` atiende consultas específicas tras las protecciones y antes de la generación y de Vectorize. Los mensajes mixtos, por ejemplo horario y precio, pueden continuar por el flujo conversacional. Revisar `reply.route=hours` y `reply.source` en las trazas.
+- Tras autorización para publicar, respaldar configuración y documentos, desplegar, revisar la precarga de lunes a viernes y guardar los horarios antes de sustituir el contexto. Verificar sábados y domingos con Admisión. Revisar y guardar los documentos del panel para indexarlos y después sustituir el resumen. No guardar excepciones sintéticas de los evals. Comprobar en WhatsApp que la respuesta coincide con el panel sin confirmar citas.
+
+#### G. Evitar bucles entre cotización, adelanto y registro · 13 de diciembre de 2026
+
+**Estado.** Implementado en el árbol local y pendiente de publicación. Los resultados y límites de la validación figuran al final de G4. La versión del piloto sigue en producción.
+
+##### Evidencia del piloto
+
+- [X] Consultar en modo lectura las dos últimas conversaciones de WhatsApp en D1, sus 23 trazas de turno, herramientas, cotizaciones, pagos, leads y estado final. Worker `wa-sensespsicologos`, versión `29efc34b-dcc8-4719-a0fb-03c89d79f80e` al 100 % desde las 15:06 de Perú. Ambos recorridos son posteriores. Ninguno preguntó por horarios. La ruta de F queda pendiente de validación en WhatsApp.
+- [X] Contrastar con el código y reproducir decisiones aisladas localmente con datos ficticios. Los prefijos siguientes corresponden a `turn_traces.turn_id`. Cada turno incluye el mensaje del usuario y la respuesta. Evitar copiar datos personales, teléfonos, cuentas, identificadores de canal o transcripciones completas a los fixtures y reportes.
+
+**A · Retorno de un hijo, 15:08–15:26, 12 turnos.** Reconoció el motivo escolar y que volvían. La oferta apareció cinco veces. En T5, T7, T11 y T12 volvió a emitir exactamente el mismo texto de 220 caracteres. En D1 quedó una cotización `presented`, cero pagos y cero leads. El último pendiente era `doubts`, aunque la persona ya había resuelto sus dudas.
+
+| Turno | Evidencia | Dónde se pierde el hilo |
+| --- | --- | --- |
+| T3–T5 · `a3127e3c`, `88b531c3`, `d5f002a4` | Eligió «continuo por aqui» tras la alternativa sesión o llamada. El modelo pidió el nombre del hijo para agendar. Cuando lo recibió, la interpretación contenía nombre y apellido, pero se volvió a mostrar la tarifa. | `returning.ts` contempla «por aquí» entre las opciones exactas. La variante con verbo pasó a generación. La pregunta libre dejó el turno siguiente sin pendiente de identidad. El registro formal requiere una propuesta aceptada. |
+| T6–T7 · `f290e113`, `fad02a4b` | «No tengo dudas» produjo la oferta de explicar el adelanto. «Si explicame» terminó en `normal_flow` y otra cotización. | `conversation-policy.ts` exige `isChoiceAffirmation` para esa explicación. En la prueba local «sí» da `payment_instructions` y «sí explícame» queda fuera. |
+| T8–T10 · `59c84278`, `a75abec4`, `2f4a32c3` | A la queja acompañada de «cómo se hace el pago» respondió con una promesa de compartir los datos. Tras el «sí» y el reclamo repitió «¿Qué te gustaría hacer ahora?». | La pregunta libre quedó como `information`. Faltaba una confirmación vinculada a propuesta y paciente. La protección contra aceptar un «sí» ambiguo es necesaria. Falló la recuperación de lo prometido. |
+| T11–T12 · `e06c9d97`, `c65bfe13` | «Pagar, cuáles son los datos» produjo `request_payment` para la propuesta vigente. El agente volvió a cotizar incluso ante «ya me dijiste eso». | La prueba local con acción de confianza alta y evidencia válida da `acceptanceIntent=none` y permiso denegado. La traza histórica no guarda el motivo exacto de la denegación. En ambos turnos se ejecutó `quoteService` con éxito sobre la misma fila. |
+
+En A las búsquedas registradas devolvieron resultados. `src/agent.ts` retira `quoteService` al informar, pero en el flujo normal permite al modelo volver a pedir la misma oferta. El resultado de la herramienta sustituye el texto generado mediante `commercialActionReply`. Cambiar solo el prompt deja abierta esta vía de repetición.
+
+**B · Primera atención para sí mismo, 15:18–15:26, 11 turnos.** Funcionó la separación entre explicar el adelanto y aceptar la propuesta en T5–T7. D1 terminó con una propuesta aceptada, un pago pendiente de verificación y un lead. La aceptación comercial no confirma un pago ni una cita.
+
+| Turno | Evidencia | Causa comprobada o límite |
+| --- | --- | --- |
+| T2–T4 · `7c553580`, `cdf608cf` | Preguntó por control de ira. La orientación de primera consulta fue genérica. | `care-context.ts` reconoce «consulta por control de ira». En la prueba local, la variante «consulta de control de ira» con saludo y error ortográfico deja el tema vacío. |
+| T8–T10 · `b1ccad41`, `92c2295c`, `fc0633c6` | Escribió nombre y apellido dos veces. Primero no se extrajeron nombres, luego solo el nombre. Hubo que explicar cuál era el apellido para pasar a contacto. | En `registration.ts`, la lectura directa de nombre completo con `patientAnswer` cubre a terceros. Para `self` devolvió vacío en la prueba local. Con interpretación presente no se usa el bloque alternativo que lee el texto completo. |
+| T11 · `5c7da943` | A la pregunta por el mismo WhatsApp respondió «Sí». La interpretación indicó `answeredField=identity` y omitió `contactConfirmed`. La traza muestra `contact → contact`. | La rama con interpretación exige ambos datos correctos. La rama que reconoce el «sí» literal solo actúa si falta la interpretación. El registro quedó incompleto. |
+
+##### G1. Reproducir antes de corregir
+
+- [X] En `scripts/eval/senses-scenarios.ts` y `test/eval/pilot-regression.test.ts` agregar dos escenarios críticos con nombres ficticios, acentos, apellido en minúsculas, variantes sin tilde y las decisiones erróneas observadas. Simular también interpretación ausente. Guardar un informe inicial con el primer turno divergente y verificar que cada regresión falla por el motivo esperado.
+- [X] `retorno-chat-explicar-adelanto` debe recorrer elección de canal → explicación → confirmación → instrucciones oficiales. Separar en pruebas de recuperación los estados históricos con nombre ya entregado, promesa libre, «no me ibas a compartir los datos», petición directa y queja. Si cambia la pregunta del agente, adaptar la respuesta del usuario al nuevo pendiente. Evitar que un guion fijo acepte accidentalmente otra pregunta.
+- [X] `registro-propio-contacto` debe recorrer primera atención sin nombre previo → dos «sí» con fines distintos → nombre completo una sola vez → confirmación del mismo WhatsApp. Forzar en las pruebas interpretaciones sin nombre, con solo nombre y con campo equivocado para el último «sí». Verificar la persistencia en estado y lead tras releer D1.
+- [X] Mantener los casos anteriores. `retorno-hijo-comprobante` saltaba directamente a «y cómo hago el pago». `sin-dudas-horario` ya traía el nombre y acababa antes de confirmar contacto. `assertNoDuplicateQuotes` comprueba filas distintas, mientras que `repeatedFrom` solo avisa. Añadir aserciones por turno sobre herramienta ejecutada, propuesta mostrada, texto, pendiente, avance y efectos económicos. Hacer fallar el escenario si vuelve a mostrar una oferta sin motivo, repite un campo ya resuelto o ignora un reclamo. Permitir repeticiones justificadas, como un reenvío solicitado.
+
+##### G2. Resolver la intención pendiente antes de generar o recotizar
+
+- [X] En `returning.ts`, `conversation-state.ts` y `conversation-policy.ts` separar la elección de canal, la explicación del procedimiento y la autorización del adelanto. Conservar junto al mensaje saliente el propósito, paciente, propuesta y campo esperado. Emitir texto y pendiente desde la misma decisión, sin depender de que la frase termine en «?». Mantener compatibilidad con conversaciones abiertas que solo tienen `information` o `doubts`.
+- [X] Tras «continúo por aquí», mantener el chat sin llamada, aceptación ni solicitud prematura de identidad. Ejemplo «Seguimos por aquí. Para retomar la atención de tu hijo, el equipo coordina el día y la hora. ¿Te explico cómo hacer el adelanto?». Si ya proporcionó un nombre, conservar la evidencia vinculada al paciente y usarla al iniciar el registro.
+- [X] Admitir afirmaciones ampliadas como «sí, explícame» y preguntas de procedimiento con una queja inicial. Explicar los medios configurados y qué hacer con el comprobante. Plantear una sola pregunta de autorización vinculada al importe vigente. Ejemplo «Puedes usar los medios oficiales y enviar el comprobante por aquí para que lo revisemos. ¿Quieres que te envíe los datos para el adelanto de S/ 50?» Renderizar el importe desde la propuesta. Todavía debe haber cero pagos.
+- [X] Para peticiones explícitas aplicar `paymentPermission` y validar paciente, propuesta vigente, evidencia del turno, importe, propietario y ausencia de rechazo. Si la autorización es insuficiente, hacer una pregunta concreta sobre ese adelanto. Ante una promesa previa sin vínculo, reconocer el pendiente y recuperar la confirmación sin deducirla de texto libre. Tras permiso válido llamar una sola vez a `acceptQuote` y mostrar exclusivamente instrucciones oficiales. Si ya hay pago pendiente, reutilizarlo y atender solicitudes de reenvío sin crear otro pago.
+- [X] En `src/agent.ts` limitar `quoteService` antes de ejecutar la herramienta cuando ya existe una oferta vigente y el usuario responde, pide instrucciones o reclama. Permitir nueva selección, cambios de condiciones y renovación necesaria con nueva confirmación. Para una petición de repetir el precio, leer la propuesta vigente. Evitar que una respuesta de herramienta redundante sobrescriba el avance. Mantener los controles de seguridad, intervención humana, comprobantes y cambio de paciente.
+- [X] Si el usuario dice «ya me dijiste eso», recuperar el último pedido no resuelto y contestarlo. Sin evidencia suficiente, precisar la alternativa concreta. Si el bloqueo persiste, ofrecer ayuda humana sin abrir una derivación sin permiso. Comprobar que «no», «después», una pregunta informativa y un «sí» de canal nunca generen un adelanto.
+
+##### G3. Completar datos sin obligar a repetirlos
+
+- [X] En `registration.ts` y `src/agent.ts` resolver primero la respuesta al campo activo de la misma propuesta, paciente y mensaje. Unificar la validación para registro propio y de terceros. Admitir nombres completos claros con acentos y minúsculas aunque la extracción falte o sea parcial. Conservar nombres compuestos, pedir únicamente lo que falte ante ambigüedad y respetar correcciones. Rechazar preguntas, negativas y frases comerciales como nombres. Reutilizar el nombre para contacto solo si la persona es el paciente.
+- [X] Para `contact`, comprobar que la última pregunta enviada solicita permiso para usar ese WhatsApp. Resolver una afirmación inequívoca aunque el intérprete devuelva `identity`. Ante «no» pedir otro canal o respetar la pausa. Un «sí» a otro campo, a una pregunta antigua o de otro paciente no acredita permiso. No marcar contacto confirmado sin canal utilizable. Persistir con la revisión vigente y verificar que el estado final, el lead y el mensaje de cierre coincidan. Reintentar el mismo turno no debe duplicar escrituras comerciales.
+- [X] Resultado esperado con todos los campos completos «Gracias, ya tengo tus datos de contacto. Cuando hagas el adelanto, envíanos el comprobante por aquí para revisarlo». Adaptar si el comprobante ya llegó. Nunca presentar el pago como verificado o la cita como reservada.
+- [X] En `care-context.ts` cubrir expresiones naturales del motivo, entre ellas «consulta de control de ira». Reconocerlo brevemente en la orientación sin diagnóstico, etiquetas ni inferencias sobre otro paciente.
+
+##### G4. Criterios de salida y entrega
+
+- [X] Registrar en las trazas la decisión y motivo de permiso de pago, el tipo de pregunta antes y después, si se evitó una recotización y qué criterio resolvió el campo. Guardar categorías de diagnóstico sin nombres, números, texto privado ni datos bancarios.
+- [X] Ejecutar TypeScript, Vitest de las rutas afectadas y `pnpm eval:critical`. Luego ejecutar `pnpm eval:gemini retorno-chat-explicar-adelanto registro-propio-contacto retorno-hijo-comprobante sin-dudas-horario` con Google AI Studio para agente y juez, datos sintéticos y D1 aislada. No consumir OpenRouter en los evals. Comparar con las decisiones históricas inyectadas porque el modelo de producción es distinto.
+- [X] Exigir todos los críticos aprobados y revisar manualmente los diálogos completos. A debe mostrar una sola oferta salvo petición o cambio justificado, cero pagos antes del permiso y uno pendiente después. B debe completar identidad y contacto al primer dato inequívoco con un único lead y pago pendiente, sin repetir preguntas. Los controles negativos deben bloquear todo efecto no autorizado aunque el juez valore positivamente el tono.
+- [ ] Registrar resultados y pendientes aquí. Tras autorización de despliegue, repetir ambos recorridos por WhatsApp, contrastar trazas y estado persistido y solicitar revisión humana antes de cerrar la fase.
+
+##### Entrega local de G · 13 de diciembre de 2026
+
+**Decisiones.** La elección de chat deja `chat_explanation`. Cuando el usuario pide el procedimiento, `conversationPlanReply` comprueba propuesta, instrucciones e importe y devuelve una pregunta explícita. Solo esa respuesta genera `confirm_advance` en el flujo de explicación. El siguiente «sí» se contrasta con la propuesta y el paciente. «Pagar, cuáles son los datos» ante una oferta sin autorización se resuelve con esa confirmación concreta. Una promesa libre anterior tampoco permite crear un pago por sí sola. Ante «ya me dijiste eso», la recuperación mira el pedido anterior inmediato, sin buscar indefinidamente en la conversación.
+
+**Registro.** La respuesta directa a identidad funciona para el paciente que escribe y para un tercero. En el registro propio se exige el pendiente de identidad y se acepta un nombre completo claro aunque el intérprete omita el apellido. La confirmación directa del mismo WhatsApp exige que el pendiente y el registro de contacto correspondan al paciente y a la propuesta activos. La traza recoge `state.pendingKind`, `state.pendingAfter`, `registration.resolution`, `paymentPermission.reason` y `quoteGuard.reason` en las rutas que los calculan.
+
+**Pruebas.** El informe inicial `eval-results/critical-2026-12-13T20-40-39-406Z-43d4de8e-4c85-4f09-970c-93ec4e780d59.json` reprodujo los dos fallos, con 17/19 aprobados. A se desvió en T4 y B perdió el motivo en T2 y el nombre en T8. La primera corrección pasó 19/19 en `critical-2026-12-13T20-43-46-832Z-06361c35-1a11-442b-bd05-a9d194042e82.json`. Pasaron 87 pruebas de siete archivos de Vitest.
+
+**Google AI Studio.** El juez inicial cuestionó si pedir los datos equivalía a continuar con la propuesta. Se hizo explícita la autorización en la pregunta sin cambiar la rúbrica. Los dos casos nuevos pasaron las 20 comprobaciones y ambos veredictos en `live-2026-12-13T20-44-42-951Z-6e2bbdcc-7cde-41fa-ac1c-8e7a27ab6a7e.json`. La corrida conjunta se interrumpió por HTTP 429 en el tercer caso. Ejecutar por separado los escenarios restantes para respetar la cuota. En la revisión de los diálogos, A presentó la propuesta en T3 y entregó instrucciones en T6. B guardó el nombre en T8 y completó el contacto en T9. Después se acortó el agradecimiento al paciente y se ajustaron la recuperación de reclamos y las trazas.
+
+**Verificación adicional.** La segunda batería simulada aprobó 19/19 escenarios, incluidos 13 críticos, con 73 turnos y 139 comprobaciones en `critical-2026-12-13T20-46-37-145Z-90252de9-1150-4c77-94eb-62056c8eb5e5.json`. Después se excluyeron negativas y pausas de la recuperación de una petición previa de pago y se aclaró el mensaje para distinguir al paciente del contacto. Una prueba encontró que un UUID de turno con prefijo numérico se ocultaba como teléfono. Se conserva exclusivamente el UUID generado por el servidor al serializar la traza, sin exceptuar datos del usuario. Pasaron `pnpm typecheck` y 43 pruebas de registro, piloto y trazas, incluidas pruebas ya contadas en la tanda de 87.
+
+**Reintentos individuales.** `sin-dudas-horario` pasó con Gemini en `live-2026-12-13T20-48-33-114Z-a7622433-aa46-45cd-aa62-f0cba73aad67.json`. En `live-2026-12-13T20-46-55-899Z-4fd08777-881b-45be-8266-b6afbde668ce.json`, el juez cuestionó la disculpa de T9 en `retorno-hijo-comprobante`. El primer ajuste todavía resultó insistente en `live-2026-12-13T20-49-40-734Z-2e475b26-462b-405e-b4b8-a69ee90e2285.json`. Ahora T9 distingue al paciente del contacto y permite dejar el dato para después. T10 confirma que no hace falta repetirlo y conserva el campo pendiente. Pasaron TypeScript y el recorrido completo con el juez sin modificar la rúbrica en `live-2026-12-13T20-50-43-410Z-b1cc677f-c70d-488d-ad99-42b1e135fbce.json`.
+
+**Balance.** Cuatro escenarios dirigidos aprobados en corridas separadas de Google AI Studio, con 33 turnos y 40 comprobaciones entre los cuatro. No se usó OpenRouter. La última ejecución completa simulada precede al ajuste de redacción del comprobante, validado después con Gemini. Falta publicar con autorización y comprobar en WhatsApp la continuidad con el modelo real, incluidas conversaciones que ya estaban abiertas. Las expresiones y referencias antiguas no contempladas aún pueden requerir aclaración.
+
+#### H. Conversaciones del 13 de diciembre, 21:14–21:19 UTC · propuesta de corrección
+
+**Estado:** análisis en modo lectura y propuesta. No se implementó código de producción, no se cambió configuración y no se desplegó. Sí se agregaron dos escenarios de evaluación que reproducen A y B en rojo. El detalle, las transcripciones anonimizadas y las pruebas previstas están en el [reporte de las conversaciones](./docs/fase-6-conversaciones-2026-12-13-2120.md).
+
+**Evidencia.** Worker `wa-sensespsicologos`, versión `29efc34b-dcc8-4719-a0fb-03c89d79f80e` al 100 %, publicada a las 21:12:49 UTC. Las dos conversaciones son posteriores. D1 contiene 2 conversaciones, 26 mensajes, 13 trazas, 2 cotizaciones, 1 pago, 0 comprobantes y 5 leads. La conversación A es un retorno de un hijo (7 turnos); la B, una primera atención (6 turnos). No se copiaron nombres, teléfonos ni datos de pago.
+
+**Hallazgo principal.** El «sí» a «¿Aceptas este servicio y costo para enviarte los datos oficiales de pago?» no se vinculó a la propuesta. El intérprete devolvió `action=none`, `paymentPermission` denegó por `unconfirmed_payment_intent`, `acceptQuote` se retiró del turno y el modelo llamó a `captureLead`. El cliente recibió «Tu interés quedó registrado para revisión en el panel. No pude confirmar el envío de un aviso al equipo» y la aceptación real se produjo dos turnos después con «quiero pagar». Se crearon 5 leads en A, 3 en el mismo turno, cuatro con nombre y contacto vacíos. El fallback no terminó en pregunta y borró el pendiente de aceptación, por lo que la queja del turno siguiente tampoco pudo repararlo.
+
+**Relación con G.** Las correcciones locales de G cubren la pregunta de procedimiento directa, la confirmación generada por la política y la recuperación de «ya me dijiste eso». No cubren una pregunta de aceptación redactada por el modelo (sin `paymentConfirmation`) ni la combinación «continuar por aquí + cómo se hace el pago». A5 seguiría fallando aunque se despliegue G tal como está; H1 y H3 son complementarios.
+
+**Otros hallazgos.**
+
+- A4 («continuar por aqui como se hace el pago?») no se resolvió de forma determinista: `continuityTurn` exige la frase «por aquí» completa y `planConversationTurn` convirtió la pregunta en `information_first`, perdiendo el `request_payment`. El modelo volvió a cotizar y pidió aceptación en vez de explicar el procedimiento.
+- A3 cotizó la consulta regular sin explicar antes para qué sirve. La rama `returning_consultation` usa `firstAttention=false`, que omite la finalidad del servicio.
+- A3 mencionó «solo tomo 1 session de evaluacoion». Las erratas `session` y `evaluacoion` evitan el filtro de servicio específico y se ofreció la consulta regular sin aclarar si quería retomar la evaluación.
+- A1 («hola / buenas tades») no recibió la bienvenida fija por la errata «tades»; B1 («Hola») sí.
+- B5–B6 encadenan dos confirmaciones parecidas: «¿te explico cómo continuar?» y «¿quieres que te envíe los datos?». B6 se interpretó como `ambiguous` y la política lo rescató; funciona, pero es frágil.
+- La traza atribuye la respuesta a `searchKb` aunque el texto provino de `captureLead`/`commercialReply`. No registra los leads ni el motivo de denegación del pago.
+- `senses_safety_message` contiene un número de marcador (+51 123 456 789). El responsable confirmó que es una prueba deliberada mientras el piloto no atiende pacientes reales. Se acepta el riesgo en esta etapa; se reemplaza antes de abrir al público (H9).
+
+##### Reproducción en la batería · 13 de diciembre de 2026
+
+Se agregaron dos escenarios permanentes en `scripts/eval/senses-scenarios.ts` con los textos literales anonimizados, las erratas y la pregunta de aceptación del modelo:
+
+- `retorno-aceptacion-redactada-modelo` (**crítico**): A1–A7. Reproduce el saludo con errata, la cotización de retorno sin explicación, «continuar por aquí + cómo pago», el «sí» que llama a `captureLead`, la queja que repite el aviso y la aceptación tardía con «quiero pagar».
+- `primera-consulta-doble-confirmacion` (**no crítico**): B1–B6. Reproduce la explicación correcta del servicio y la doble confirmación B5–B6. Queda no crítico porque H7 es un cambio de experiencia pendiente de aprobación; sus controles de consentimiento ya están cubiertos por escenarios críticos existentes.
+
+Para reproducir la elección real del modelo sin depender del azar, el harness admite `llmTool`: en modo simulado ejecuta la herramienta que el modelo eligió (aquí `captureLead`) solo si sigue disponible para el turno. Si H2 la retira, la llamada se omite. También se observa el número acumulado de `leads` por turno.
+
+**Corrida en rojo (modo simulado, sin costo).** Informe dirigido `eval-results/critical-2026-12-13T23-01-56-307Z-95689d13-08ed-40ed-860d-585fac83e13c.json` y batería completa `eval-results/critical-2026-12-13T22-54-56-547Z-3ca28c60-b9d2-477f-9a61-ded53564a789.json`.
+
+- El escenario A acumuló 1 lead en A5 y otro en A6, mostró «No pude confirmar el envío de un aviso al equipo», dejó 0 pagos en A5 y solo creó el pago en A7. Fallaron 8 comprobaciones: bienvenida, explicación en el retorno, procedimiento en A4, pago en A5, aviso interno, recuperación en A6, unicidad al cierre y aviso global.
+- El escenario B falló solo la comprobación de una única confirmación con medios e importe. Los controles de pago y leads pasaron: 0 pagos y 0 leads.
+- Los 19 escenarios anteriores siguieron aprobando: 19/21 (90 %), 13/14 críticos. El bloqueo es esperado hasta implementar H1–H6 y, si se aprueba, H7.
+
+##### H1. P0 · Aceptación determinista y conservación del pendiente
+
+- [ ] Ninguna pregunta de aceptación de pago se genera en texto libre. Usar una plantilla con servicio, importe, adelanto y una sola pregunta. Queda para H3, cuando se reemplace la pregunta de A4 por el procedimiento determinista.
+- [X] Si el modelo produce una pregunta de aceptación, registrarla como `pending.kind='acceptance'` con `paymentConfirmation`, `quoteId`, `patientId` y `messageId`, o reemplazarla por la plantilla. Se implementó `paymentAcceptanceQuestion` en `src/commerce/acceptance.ts` y `setPending` la usa para marcar `paymentConfirmation`.
+- [X] `paymentPermission` acepta un «sí» breve ante una pregunta de aceptación explícita (`aceptas/confirmas` + `servicio/costo/precio/propuesta/adelanto`) con propuesta vigente y paciente/cotización coincidentes.
+- [X] Si la autorización no es concluyente, responder con una confirmación determinista del importe; no permitir `captureLead`. El importe sale de la propuesta aceptada y `captureLead` ya no está disponible en el flujo comercial (H2).
+- [X] Un fallback o aviso de lead no borra el pendiente de aceptación; se conserva hasta aceptar, rechazar o cambiar de propuesta. `setPending` conserva el pendiente ante avisos internos sin pregunta y lo limpia ante un cierre normal.
+- [X] Reproducir A4–A7 con el texto literal y la pregunta generada por el modelo. Verificar un único pago, cero `captureLead` y cero mensajes de aviso interno. Escenario `retorno-aceptacion-redactada-modelo` en rojo con 8 comprobaciones fallidas.
+
+##### H2. P0 · Aislar `captureLead` y el aviso de notificación
+
+- [X] Excluir `captureLead` de `enabledToolNames` cuando `sensesCommercial` sea verdadero, también del prompt.
+- [X] Si se conserva por compatibilidad, rechazarla con propuesta vigente o aceptación pendiente y nunca usarla para producir texto al cliente. Se añadió un rechazo defensivo en el envoltorio de `src/agent.ts`; el texto interno de aviso ya no es alcanzable desde SENSES.
+- [X] Crear el lead comercial una sola vez desde la cotización aceptada, con deduplicación por cotización. `CommerceRepo.accept` usa `INSERT OR IGNORE` con id `quote:<quoteId>`.
+- [X] No exponer el resultado de la notificación interna: «registré tus datos» o «no pude registrar», nunca «no pude confirmar el envío de un aviso». En SENSES `captureLead` ya no se ejecuta; la cadena de A5 crea el pago y entrega las instrucciones oficiales.
+- [X] Añadir un centinela de leads duplicados por conversación y por cotización. El id determinístico `quote:<quoteId>` impide duplicados de la misma cotización; verificado en A: 1 lead en A5 y sigue en 1 tras A6–A7.
+
+**Resultado de H1/H2 (14/12, modo simulado).** Informe dirigido `eval-results/critical-2026-12-14T00-54-18-708Z-c380bae8-e191-4fba-86e3-7bb8a2b7d8f9.json`.
+
+- Escenario A: pasó de 8 a **3 comprobaciones fallidas**. Ahora A5 crea **un único pago** con Yape/Plin y adelanto, A6 recupera la aceptación sin duplicar leads y A7 repite los medios sin crear otro pago. Los 3 fallos restantes son A1 (saludo con errata, H6), A3 (explicación en el retorno, H4/H5) y A4 (canal + procedimiento, H3).
+- Escenario B: sigue con **1 comprobación fallida** (doble confirmación, H7) y 0 pagos / 0 leads. Es no crítico y depende de la aprobación de experiencia.
+- Batería completa: **19/21 (90 %), 13/14 críticos**, sin regresiones en los 19 escenarios anteriores. Informe `eval-results/critical-2026-12-14T01-08-08-066Z-d517f4fd-869b-4b52-a7ea-f228e022c79f.json`.
+- Pruebas: `pnpm typecheck` limpio; `pnpm vitest run test/eval` 161/161; `test/commerce` + `settings-loader` + `pilot-regression` 223/223; nuevas pruebas unitarias de aceptación y conservación del pendiente aprobadas.
+- Efecto colateral esperado: dos pruebas genéricas del panel (`test/admin/agente.test.ts` y la vista previa de recopilación en `test/admin.llm-settings.test.ts`) ven `captureLead` apagado por la política comercial permanente, igual que las 4 pruebas de `test/contacts/agent.test.ts` que ya fallaban por `sensesCommercial = true`.
+
+##### H3. P1 · Elección de canal + procedimiento de pago
+
+- [X] Reconocer «continuar por aquí» seguido de «cómo se hace el pago» u otra pregunta de procedimiento. Se añadió `paymentProcedureQuestion` en `src/commerce/acceptance.ts`.
+- [X] Responder de forma determinista: confirmar el chat, explicar los medios configurados y hacer una sola pregunta de autorización con el importe vigente. La política responde `resume/payment_instructions` y la rama de pago pendiente entrega medios e importe.
+- [X] No volver a cotizar ni crear otra cotización; reutilizar la propuesta y el snapshot. A4 vuelve a `route=policy` (antes `quote`) y no genera cotización nueva.
+- [X] Ampliar la detección de preguntas de pago para admitir prefijos y erratas.
+
+**Resultado de H3 (14/12, modo simulado).** Informe `eval-results/critical-2026-12-14T01-03-12-076Z-5e4ad175-c136-444d-9c9f-bc312ed1c3fa.json`.
+
+- Escenario A: baja de **3 a 2 fallos**. A4 ya resuelve canal + procedimiento en un paso con Yape, importe y `pending=acceptance`; A5–A8 conservan 1 pago y 1 lead. Quedan A1 (bienvenida, H6) y A3 (explicación del retorno, H4/H5).
+- Escenario B: sigue con 1 fallo (H7, no crítico).
+- Pruebas: `pnpm typecheck` limpio; `test/commerce` + `settings-loader` **205/205**; `test/eval` **161/161**.
+
+##### H4. P1 · Explicar el servicio en la cotización de retorno
+
+- [X] Incluir la finalidad aprobada del servicio antes de los importes también en `returning_consultation`. Se activa `firstAttention` para esa rama y `src/commerce/replies.ts` tiene una variante de retorno con la finalidad.
+- [X] Mantener el orden: conexión con la solicitud → servicio y finalidad → modalidad → precio, adelanto y saldo → cierre opcional.
+- [X] No revelar categorías internas ni prometer resultados clínicos. La prueba comprueba que no aparezcan «Senior» ni «especialización media».
+
+##### H5. P1 · No imponer la consulta regular si menciona un servicio previo
+
+- [X] Normalizar erratas frecuentes (`session`→`sesión`, `evaluacoion`→`evaluación`, etc.) antes de decidir el servicio. Se añadió `normalizeServiceTypos`; solo se usa para clasificar, nunca para reescribir el texto del cliente.
+- [X] Si el paciente de retorno menciona un servicio específico previo, preguntar si quiere retomarlo o continuar con la consulta regular. Se añadió `priorServiceMention` y el turno de retorno lo reconoce aun con erratas.
+- [X] Si elige la regular, cotizarla una vez. Si elige el servicio específico, usar el catálogo y sus condiciones. La consulta regular se presenta explicada y con la pregunta de retomar el servicio previo; la cotización de otros servicios en retorno sigue derivándose al Call Center (`continuation_regular_only`), como ya definía la política.
+
+**Resultado de H4/H5 (14/12, modo simulado).** Informe dirigido `eval-results/critical-2026-12-14T01-21-12-411Z-7fd6e16c-422d-4b0d-b8cc-20e1f4db7bbf.json`.
+
+- Escenario A: baja de **2 a 1 fallo**. A3 ahora explica la finalidad antes de los importes, reconoce la evaluación previa con la errata y pregunta si desea retomarla. Queda solo A1 (bienvenida con errata, H6).
+- Escenario B: sigue con 1 fallo (H7, no crítico).
+- Batería completa: **19/21 (90 %), 13/14 críticos**, sin regresiones. Informe `eval-results/critical-2026-12-14T01-24-44-138Z-052e5d46-9374-4f27-96a3-18a8104da9d3.json`.
+- Pruebas: `pnpm typecheck` limpio; `test/commerce` + `settings-loader` **208/208**; `test/eval` **161/161**.
+
+##### H6. P2 · Tolerancia de saludos
+
+- [X] Aceptar erratas frecuentes de «tardes» («tades», «tarades», «tardez»), saludos agrupados y variantes con «senses». Implementado en `src/commerce/welcome.ts` con un token de saludo reutilizable.
+- [X] Seguir rechazando un saludo que incluya una solicitud y no reiniciar conversaciones con respuesta previa. La bienvenida sigue condicionada a que no exista un mensaje previo del bot.
+
+**Resultado de H6 (14/12, modo simulado).** Informe dirigido `eval-results/critical-2026-12-14T01-36-21-439Z-28edafaa-f656-4316-930f-f3ecb1a7efeb.json`.
+
+- Escenario A: **aprueba completo (0 fallos)**. «hola buenas tades» recibe la bienvenida y el resto de la cadena (cotización explicada, pago único, lead único, recuperación) sigue pasando.
+- Escenario B: sigue con 1 fallo (H7, no crítico).
+- Batería completa: **20/21 (95 %), 14/14 críticos**, sin regresiones. Informe `eval-results/critical-2026-12-14T01-39-42-147Z-01807e33-ea59-464a-8f64-058c4f7293a6.json`.
+- Pruebas: `pnpm typecheck` limpio; `test/commerce` + `settings-loader` **208/208**; `test/eval` **161/161**.
+
+##### H7. P2 · Reducir la doble confirmación del flujo de dudas
+
+- [X] Tras «No» a la pregunta de dudas, ofrecer explicación y confirmación en un solo mensaje: medios de pago + «¿Te envío los datos para el adelanto de S/ 50.00?». Implementado en `src/commerce/conversation-response.ts`; la pregunta queda como `information`, no como aceptación.
+- [X] Mantener la regla: el «sí» solo crea el pago si coinciden propuesta, paciente, importe y pregunta pendiente. El pendiente sigue siendo informativo; el «sí» entrega instrucciones y pide la confirmación explícita.
+- [X] Alternativa conservadora: mantener dos pasos, pero que la primera pregunta sea explícita sobre recibir los datos, no sobre «explicar cómo continuar».
+- [X] Requiere aprobación del usuario por ser un cambio de experiencia, no de reglas comerciales. Aprobado el 14/12; el escenario B pasa a crítico como candado.
+
+**Resultado de H7 (14/12, modo simulado).** Informe dirigido `eval-results/critical-2026-12-14T01-45-49-210Z-84bb1944-416c-4f57-921e-ff22c8a4a05d.json`.
+
+- Escenario B: **aprueba completo (0 fallos)**. Tras «No» responde en un solo mensaje: «Perfecto 😊. Para continuar con la reserva, puedes hacer el adelanto de S/ 50.00 por Yape. ¿Te envío los datos para el adelanto de S/ 50.00?».
+- Escenarios A y `sin-dudas-horario`: siguen aprobando; el pendiente es `information`, no `acceptance`.
+- Batería completa: **21/21 (100 %), 15/15 críticos**. Informe `eval-results/critical-2026-12-14T01-49-30-155Z-220fa8bc-bf9d-4e45-99c9-1a0f7a749654.json`.
+- Pruebas: `pnpm typecheck` limpio; `test/commerce` + `settings-loader` **208/208**; `test/eval` **161/161**.
+
+**Decisión de experiencia aprobada el 14/12.** Se reemplaza el flujo anterior de dos pasos. La pregunta presenta los medios y el importe del adelanto y pide una sola confirmación explícita. Un «sí» vinculado a esa pregunta, la misma propuesta y el mismo paciente crea un único pago pendiente y un lead. Un «sí» posterior mientras falta el nombre conserva el registro. Los textos de los escenarios se mantienen. El control de registro propio exige ahora el pago en T6 y comprueba que T7 no lo duplica. El replay B exige exactamente un lead y un pago pendiente.
+
+##### H8. P2 · Trazabilidad de la respuesta real
+
+- [X] Registrar las herramientas ejecutadas, el origen de la respuesta, los identificadores de lead y el resultado del aviso cuando corresponda.
+- [X] Guardar `state.pendingBefore`, `state.pendingAfter`, `paymentPermission.reason`, `quoteGuard.reason` y `acceptance.status` según la ruta.
+- [X] Separar `toolsExecuted` de `reply.origin`. Una búsqueda de conocimiento puede preceder a una respuesta del modelo o de la política.
+
+El informe `critical-2026-12-14T16-27-26-379Z-97c52c75-adbe-421a-ac1e-2921e363531b.json` registra 21/21 escenarios aprobados, 15/15 críticos y 86/86 turnos con traza y origen. En los diez turnos con búsqueda automática, el origen corresponde al modelo o a la política. La traza describe la respuesta preparada. La entrega por el canal se validará por separado.
+
+##### H9. Antes de abrir al público · Número de emergencia y avisos
+
+**Decisión del 13/12:** no se corrige ahora. El piloto sigue siendo de prueba y el número de marcador es intencional. No bloquea la Fase 6; queda como requisito de apertura.
+
+- [ ] Reemplazar el número de marcador de `senses_safety_message` por el número institucional verificado y revisar el texto con el responsable.
+- [ ] Confirmar `notice_email_to` y `notice_email_from`: hoy apuntan al entorno de pruebas. Si el equipo de SENSES debe recibir los avisos, usar su dirección.
+- [ ] Confirmar si se activará Telegram u otro canal de respaldo. Los valores se configuran en el panel o con `wrangler secret put`, nunca en el chat ni en un commit.
+
+El responsable confirma que el correo y celular de pruebas son intencionales en el piloto. Se mantienen hasta la revisión previa a la apertura.
+
+##### H10. P1 de validación · Evaluar con el prompt y el modelo de producción
+
+- [X] Identificar la configuración del piloto en el manifiesto mediante huellas del prompt, configuración y catálogo. La copia local se genera con `scripts/eval/pilot-snapshot.ps1` y se activa con `EVAL_REAL_SETTINGS=1`. Los datos de pago se sustituyen antes de guardar. El catálogo contiene 21 ofertas activas y se conservan los identificadores de prueba de las tres consultas regulares. El piloto usa horarios predeterminados. El escenario específico de horarios conserva su configuración de prueba.
+- [ ] Ejecutar la compuerta final con `openai/gpt-4.1-mini` vía OpenRouter y el prompt real, no solo con Gemini.
+- [ ] Mantener Gemini para iteración rápida y para el juez, sin usarlo como única validación de producción.
+- [X] Añadir A como escenario crítico anonimizado antes de corregir (`retorno-aceptacion-redactada-modelo`) y B como escenario de experiencia no crítico (`primera-consulta-doble-confirmacion`), con H7 aprobado para el replay B.
+- [ ] Comparar por escenario y por turno; separar fallos del modelo, de la política, de las herramientas y del evaluador.
+
+**Resultados locales del 14/12**
+
+- TypeScript sin errores. Pasaron 391 pruebas de comercio, configuración, evaluación y observabilidad. El formulario de horarios se comprobó en Chromium a 390 px con turnos, alta y eliminación de excepciones y rechazo de intervalos invertidos. La prueba de la ruta de guardado también pasó en D1 local. Falta comprobar WhatsApp después de un despliegue autorizado.
+- Gemini con el perfil del piloto aprobó A, B y retorno con comprobante. En registro propio, la primera respuesta afirmativa tras la confirmación con importe creó un pago pendiente en T6. El escenario exige T7. El juez aprobó la conversación, pero el control determinista falló. Resultado de 3/4 en `live-2026-12-14T16-27-26-432Z-015664bc-7258-4818-9322-70aeee84ed73.json`.
+- Hay doce fallos fuera de esa batería. Cuatro pruebas de contactos y dos del panel esperan captación genérica. Seis pruebas del panel esperan rutas o persistencia de configuración de modelos en D1 que ya no corresponden a la configuración por variables y secretos del Worker. Se mantienen las restricciones actuales.
+- Para reproducir, generar la copia local desde la raíz con `./scripts/eval/pilot-snapshot.ps1` y activar `$env:EVAL_REAL_SETTINGS='1'` solo para estas corridas. Los turnos son sintéticos, con D1 aislada, canal capturado y fuentes de conocimiento simuladas. No se envían avisos a los contactos del piloto.
+
+**Antecedentes de H10 antes de aprobar una sola confirmación.** La simulación final `critical-2026-12-14T16-38-25-441Z-18d85a42-44f8-4e5b-89bb-7e6f576d6475.json` aprobó 21/21. Se repitieron TypeScript y 46 pruebas dirigidas después de precisar el tratamiento del «sí» con interpretación contradictoria. El turno de pago con acción explícita de solicitud no se desvía a dudas solo por la etiqueta del campo.
+
+- GPT con configuración del piloto, sin juez adicional, aprobó 12 de los primeros 13 críticos completos. El límite de USD 1 por corrida interrumpió `incidente-1-replay`. Informe `live-2026-12-14T16-31-19-193Z-2a4041c4-04e4-4e59-955d-b6e7f9e1d065.json`.
+- La revisión manual de B detectó una confirmación repetida que el criterio automatizado no detectó. Tras el ajuste, Gemini y GPT confirmaron un pago pendiente y un lead. GPT también aprobó horarios en `live-2026-12-14T16-39-34-867Z-a01cc2e1-9c98-41e8-8b41-592d27a1e2f0.json`. El libro de OpenRouter registra USD 2,9861 de 3,00 semanales en estimaciones conservadoras.
+- En conjunto hay 13 críticos aprobados, registro propio en desacuerdo con el turno esperado e incidente 1 incompleto. Queda decidir el criterio de confirmación, completar la evaluación cuando haya presupuesto y revisar `eval-results/revision-fase-6.md` antes de autorizar un despliegue. En las primeras evaluaciones se transmitió el nombre del titular de pago que figuraba en las instrucciones. Se corrigió la sustitución y se limpiaron las copias locales generadas en esta revisión.
+
+##### Verificación tras aprobar una confirmación · 14/12
+
+- TypeScript y 74 pruebas dirigidas aprobadas. Simulación de 21/21 escenarios, incluidos los 15 críticos. Informe `critical-2026-12-14T16-58-57-032Z-763b6937-22b3-44cb-9675-572cf33d6b89.json`.
+- Gemini con juez aprobó registro propio y B, con 18 controles y dos veredictos favorables. Informe `live-2026-12-14T16-57-17-265Z-c4671b26-395a-4f36-9bb1-ebaf858883a8.json`.
+- GPT por OpenRouter sin juez aprobó registro propio, B e incidente 1, con 33 controles. Informe `live-2026-12-14T16-58-38-534Z-5defdd08-3fe0-4578-a02d-4d09977844b8.json`. Los 15 críticos tienen un resultado favorable acumulado entre las tres corridas de GPT. Solo esos tres se repitieron con la versión final. Presupuesto conservador acumulado de USD 3,4117 de 5.
+- Despliegue del piloto autorizado y realizado el 14/12/2026 a las 12:58 de Lima. Worker `wa-sensespsicologos`, versión `1205b543-2fcd-4ceb-9647-f5ea6b16a60d`, 100 % del tráfico. TypeScript, 94 pruebas dirigidas y empaquetado aprobados. La ruta `/health` devolvió HTTP 200 después del despliegue. Versión previa para reversión con Wrangler si se requiere: `29efc34b-dcc8-4719-a0fb-03c89d79f80e`.
+- Quedan la comprobación por WhatsApp y la revisión humana. Se mantienen los contactos de prueba y H9 para antes de la apertura.
+
+##### Revisión del piloto tras el despliegue del 14/12
+
+Se revisaron dos conversaciones del Worker `1205b543-2fcd-4ceb-9647-f5ea6b16a60d`. No se incluyen teléfonos, nombres ni comprobantes en este informe.
+
+- Retorno con evaluación previa. Se presentó una consulta regular. Al elegir empezar de nuevo con erratas, el proveedor devolvió `Key limit exceeded (total limit)` tanto en el intento principal como en el respaldo. Más adelante hubo respuestas del modelo, pero la conversación perdió la elección del servicio. El bot ofreció otra vez la cotización y terminó consultando el estado de un pago inexistente. La base registró una propuesta, cero pagos y cero leads vinculados.
+- Primera consulta. Una sola propuesta aceptada, un pago pendiente, un lead y un comprobante recibido. No se verificó ni modificó el pago en esta revisión.
+- Corrección local. Reutilizar la propuesta vinculada, distinguir mostrar precios de autorizar el adelanto y conservar la pregunta pendiente si falla el proveedor. La edad del hijo no equivale a consentimiento. El control del segundo recorrido incluye el apellido, el permiso de contacto y el comprobante sintético.
+- El límite de la clave del proveedor es independiente del presupuesto local de evaluación. Cambiar de modelo en el mismo proveedor no garantiza recuperación ante un límite compartido. La corrección no cambia secretos ni límites. No se ejecutaron escrituras remotas ni se enviaron mensajes.
+- El nuevo replay anonimizado `retorno-reinicio-consulta` falló antes de la corrección en `critical-2026-12-14T18-22-25-581Z-526785b2-127a-4c13-8bb8-b52c61ae1775.json`. Gemini con juez aprobó el reinicio y la primera consulta en `live-2026-12-14T18-24-50-715Z-fe466bb1-a45a-46f6-a989-b0630e7a2c06.json`. Los casos adicionales de edad intercalada, cotización ofrecida por el modelo y comprobante se prueban en Vitest.
+
+- Validación local final. TypeScript, 110/110 pruebas dirigidas y 22/22 escenarios simulados, incluidos 16 críticos. Informe `critical-2026-12-14T18-28-02-746Z-490640c0-24c8-47d9-8c9a-5255c54d632e.json`. Pendiente de despliegue y prueba en el canal.
+
+##### Comandos de verificación en PowerShell
+
+El presupuesto de OpenRouter queda en USD 5 por ventana móvil de siete días y USD 1 por corrida desde el 14/12. El libro local conserva los consumos previos. Los importes son reservas conservadoras, independientes de la factura del proveedor.
+
+```powershell
+pnpm typecheck
+pnpm exec vitest run test/commerce/conversation-state.test.ts test/commerce/registration.test.ts test/eval/budget.test.ts test/eval/senses-battery.test.ts
+pnpm eval:critical
+```
+
+Para la validación con proveedores, usar una terminal con las credenciales configuradas y la copia local redactada del piloto. La copia se puede actualizar con `./scripts/eval/pilot-snapshot.ps1`. Ejecutar cada proveedor por separado.
+
+```powershell
+$env:EVAL_REAL_SETTINGS='1'
+pnpm eval:gemini registro-propio-contacto primera-consulta-doble-confirmacion
+
+$env:LLM_PROVIDER='openrouter'
+$env:EVAL_MODEL='openai/gpt-4.1-mini'
+$env:LLM_FALLBACK_PROVIDER='none'
+$env:EVAL_JUDGE='off'
+pnpm eval:live registro-propio-contacto primera-consulta-doble-confirmacion incidente-1-replay
+```
+
+Sin identificadores, los comandos ejecutan la batería completa. En modo simulado las respuestas del modelo y la interpretación se inyectan. Los controles de estado, importes, pagos y leads se ejecutan sobre la aplicación y D1 local. En Gemini el juez evalúa los diálogos que tienen rúbrica. En esta configuración de GPT solo se usan los controles programados y la revisión manual.
+
+##### Diagnóstico histórico anterior a H1–H10
+
+Las siguientes notas reflejan el estado inicial, antes de las correcciones y de incorporar la copia del piloto.
+
+**Sí, sin tocar producción.** El harness del eval ejecuta el `SupportAgent.processBuffer()` real sobre una D1 aislada, y `resolveAgentConfig` arma el prompt desde `settings`. Si se siembran las claves reales, el eval usa exactamente el mismo prompt.
+
+- **Mecanismo:** `createSensesScenario` ya siembra `business_context`, `custom_instructions`, pago y demás. Basta añadir un parámetro `settings` (o un flag `EVAL_REAL_SETTINGS=1`) que cargue un snapshot local.
+- **Snapshot:** `scripts/backup-business-content.cjs` exporta `business_context`, `custom_instructions`, pago, seguridad y configuración a `docs/conocimiento-senses/textos-para-panel/`. El respaldo actual es del 7/12 y contiene el contexto largo anterior (11.553 y 14.605 caracteres). El 13/12 a las 22:12–22:21 UTC el responsable lo reemplazó por uno breve (627 y 1.033 caracteres en D1). Hay que reexportar para evaluar el prompt vigente.
+- **Sin redespliegue:** el prompt se arma en cada turno desde D1 (`resolveAgentConfig` → `SettingsRepo.all()`). Un cambio en el panel aplica desde el siguiente mensaje; con OpenRouter no hay caché de prompt.
+- **Falta el resto del entorno:** para reproducir A3 hace falta también el catálogo real (`commercial_offers`), los horarios (`business_hours_v1`) y las herramientas habilitadas. Con las tres ofertas sintéticas del eval no existe «Evaluación» y A3 no se puede reproducir aunque el prompt sea el real.
+- **Datos sensibles:** el prompt real contiene datos de pago y teléfonos. Los informes guardan respuestas; hay que redactar los números o asumir que `eval-results/` (ya ignorado por git) es local. No pegar informes en el chat.
+
+**Cuánto influye.** Mucho en las decisiones libres, poco en los fallos de A5–A6:
+
+- El prompt real vigente pesa ~1.700 caracteres (~450 tokens) y el del eval ~1.000: la brecha ahora es pequeña. En las conversaciones A/B pesaba ~26.000 caracteres y la diferencia era material. Aun así, el prompt decide elección de herramientas, tono, cuándo cotizar y cuándo pedir aceptación.
+- A5–A6 son deterministas: `paymentConfirmation` no se registra y `captureLead` está habilitado. Fallan con cualquier prompt mientras no se corrija H1/H2.
+- La prueba decisiva: el 13/12 a las 15:03 ya se corrió una batería de 15 escenarios con `gpt-4.1-mini` (USD 0,73). Detectó un fallo crítico distinto —repetición del apellido en el replay de registro— pero no el patrón de A5–A6, porque esos escenarios no existían. El modelo era el correcto; faltaba cobertura. Sin escenarios nuevos, el prompt real no alcanza.
+- Donde sí manda el prompt es en elegir `captureLead` en vez de `acceptQuote`, redactar la pregunta de aceptación o imponer la consulta regular. Eso solo se valida con prompt y modelo reales.
+
+**Costo y presupuesto.**
+
+- El prompt real añade ~450 tokens de entrada por turno (~USD 0,0002 por llamada): una corrida de 15 escenarios queda prácticamente igual (~USD 0,73–0,76).
+- El libro de gasto suma **USD 2,0127** en la ventana móvil de 7 días. El tope semanal por defecto se subió a **USD 3,00**, así que quedan ~USD 0,99 para una corrida dirigida. Para una batería completa habría que esperar a que expiren las entradas del 12–13/12 (19–20/12) o subir `EVAL_MAX_WEEK_USD`.
+- Alternativa sin gasto: iterar los dos replays y los críticos con Gemini y reservar una corrida dirigida con el modelo real para el cierre.
+
+**Independencia de H respecto al prompt.** H1–H9 no dependen del contenido del prompt: son cambios de política, estado, herramientas y redacción determinista. Solo H10 necesita el prompt real para validar. Al redactar las plantillas de H1, H3 y H7, respetar las preferencias vigentes: tuteo, una sola pregunta de seguimiento, «nuestro equipo» y no repetir lo ya explicado. La explicación de servicio de H4 sale de `replies.ts` y del catálogo, no de `business_context`; si debe reflejar la nueva descripción del servicio, se ajusta ese texto de código.
+
+##### Modelo de desarrollo frente a modelo de producción
+
+`pnpm eval:gemini` usa `gemini-3.1-flash-lite` para el agente y `gemini-3.5-flash-lite` para el juez. Producción usa `openai/gpt-4.1-mini` para interpretar y generar. Además, la evaluación siembra un `business_context` de una línea y unas `custom_instructions` de una línea; en las conversaciones A/B producción tenía ~26.000 caracteres de contexto, pero el 13/12 a las 22:12–22:21 UTC se reemplazó por ~1.700, mucho más cerca del eval. La última batería completa con Gemini aprobó 13/13 escenarios, 81/81 comprobaciones y 13/13 veredictos; dos horas después, producción falló en A5–A6. No es un problema del evaluador: es otro modelo y otro prompt. La diferencia de elección de herramientas es exactamente lo que cambió: `gpt-4.1-mini` eligió `captureLead`; Gemini no lo hizo en el escenario equivalente. Gemini sirve para iterar y agotar créditos gratuitos, pero la Fase 6 no puede cerrarse solo con Gemini.
+
+##### ¿Adelantar las fases 7 u 8?
+
+No para resolver estos fallos. La Fase 7 (entrega fiable y bandeja de salida) ayuda a saber qué se envió y a deduplicar reintentos, pero no corrige que el texto sea el equivocado ni que el «sí» no se vincule a la propuesta. La Fase 8 (contexto largo y memoria) no aplica a conversaciones de 6–7 turnos. El único elemento de Fase 7 que ayudaría es la trazabilidad de entrega, y eso ya se puede mejorar dentro de Fase 6 con H8. Orden recomendado: cerrar Fase 6 con H1–H10 y después avanzar a Fase 7. Si se quiere paralelizar, hacer solo el diseño de Fase 7 sin código mientras se valida la Fase 6.
+
+##### Orden y criterios de aceptación de H
+
+1. [X] Reproducir A y B como escenarios críticos anonimizados, con las erratas y la pregunta de aceptación generada por el modelo. Demostrar que fallan.
+2. [X] Aplicar H1 y H2. A pasa de 8 a 3 fallos (los de H3–H6); sin regresiones en los 19 escenarios anteriores.
+3. [X] Aplicar H3. A pasa de 3 a 2 fallos; A4 resuelve canal y procedimiento sin recotizar.
+4. [X] Aplicar H4 y H5. A pasa de 2 a 1 fallo; A3 explica la finalidad y pregunta por el servicio previo con erratas.
+5. [X] Aplicar H6. A aprueba completo; la batería queda en 20/21 (95 %) y 14/14 críticos.
+6. [X] Aplicar H7 (doble confirmación). B aprueba y pasa a crítico; la batería queda en 21/21 (100 %) y 15/15 críticos.
+7. [X] Aplicar H8 (trazas).
+8. Antes de abrir al público real, corregir H9 (número de emergencia y avisos). No bloquea la Fase 6.
+9. Ejecutar `pnpm typecheck`, pruebas dirigidas, `pnpm eval:critical`, `pnpm eval:gemini` sobre los dos replays y la batería crítica con `gpt-4.1-mini` y el prompt real.
+10. Revisión humana de los diálogos completos antes de desplegar.
+
+- [X] A1 recibe la bienvenida o una respuesta equivalente aprobada, sin reiniciar.
+- [X] A3 no impone la consulta regular si hay una evaluación previa; pregunta qué servicio quiere retomar. Si cotiza la regular, explica antes para qué sirve.
+- [X] A4 explica el procedimiento, no vuelve a cotizar y deja una sola pregunta de autorización con el importe vigente.
+- [X] A5 crea exactamente un pago pendiente y entrega las instrucciones oficiales. Cero `captureLead`, cero leads duplicados y cero mensajes sobre el aviso interno.
+- [X] A6 reconoce la queja y reenvía los datos oficiales. A7 retoma el registro sin duplicar el pago.
+- [X] A7 no duplica el pago.
+- [ ] B5–B6 no encadenan dos confirmaciones equivalentes (replay B).
+- [ ] Cada respuesta se reconstruye desde la traza: intención, pendiente anterior y posterior, herramienta, motivo de permiso y efecto comercial.
+- [ ] La corrida con el modelo de producción pasa todos los críticos.
+
+**Estado de H:** propuesto, sin implementar. Pendiente de revisión del usuario y de autorización para aplicar los cambios. La Fase 6 sigue abierta.
 
 ### Validación de la fase
 
@@ -324,6 +785,76 @@ pnpm.cmd eval:critical
 - [ ] El usuario revisó el reporte de evaluación y **validó esta fase**.
 
 **Fecha de validación:** __________ **Observaciones:** __________
+
+### Seguimiento del piloto del 14 de diciembre de 2026
+
+Cambios locales pendientes de despliegue. Se mantienen el correo y los teléfonos de prueba.
+
+- En el retorno, pedir empezar de nuevo conserva al paciente y la atención previa. Repetir el motivo de consulta no responde a la pregunta sobre visitas anteriores.
+- En el replay de Perú se conservan todos los mensajes. La aceptación explícita «bueno quiero pagar» responde a la propuesta pendiente en el turno 8. Antes se esperaba hasta el turno 10, lo que ocultaba confirmaciones repetidas. Dar la edad del hijo o posponer el pago no autoriza el adelanto.
+- En primera consulta, presentarse con un nombre no identifica quién recibirá la atención. La prueba extendida de Chile exige nombre completo, contacto confirmado y un comprobante asociado a un solo adelanto pendiente de revisión.
+- TypeScript sin errores y 134 pruebas dirigidas aprobadas. Batería simulada de 24/24 con 18 críticos e informe local `critical-2026-12-14T21-32-13-390Z-7de95a98-5a9e-4022-bed2-a1aeeb947bea.json`. Tras el ajuste final de la pregunta sobre visitas se repitieron los cuatro replays simulados con resultado 4/4.
+- GPT-4.1-mini vía OpenRouter con configuración local del piloto y conocimiento sintetizado, sin juez. El informe `live-2026-12-14T21-27-09-729Z-18f1af15-9a81-4f57-88e0-3d67eb793f4a.json` aprobó ambos casos de Chile y detectó dos fallos de Perú. Tras las correcciones pasó el recorrido con edad intercalada en `live-2026-12-14T21-35-30-382Z-1c6a9fc5-b35c-4033-ac1a-62c60c5dd778.json`.
+
+El retorno corto también pasó con GPT en `live-2026-12-14T21-37-00-713Z-fe1d870d-ab7e-43ca-b9c2-d0078e6b8f2d.json`. Los cuatro recorridos se verificaron en ejecuciones separadas. La reserva semanal quedó en USD 4,9364 de USD 5.
+
+### Evaluación de Luna con Haiku 5.5 del 14 de diciembre
+
+[Informe de 24 escenarios](./docs/fase-6-luna-haiku-2026-12-14.md). Los controles funcionales pasaron en 21 de 24 escenarios. Ocho escenarios también obtuvieron la aprobación del juez. Dos escenarios críticos fallaron en los controles funcionales. Cambio de modelo pendiente. El evaluador local admite USD 2 por ejecución y USD 8 por ventana móvil de siete días.
+
+### Seguimiento de las correcciones con Luna y Haiku · 14 de diciembre de 2026
+
+**Estado pendiente de validación.** Sin despliegue. Por indicación del usuario, los hallazgos quedan documentados sin nuevas correcciones.
+
+El consolidado toma el último resultado disponible por escenario en tres lotes con GPT-6 Luna y Claude Haiku 5.5 vía OpenRouter, configuración local del piloto y conocimiento sintetizado. Hubo 25 ejecuciones de 24 escenarios únicos. Se repitió `pe-reinicio-edad` tras ajustar el reconocimiento de la edad y pasó. Los lotes corresponden a revisiones sucesivas del código. La calibración del juez también cambió respecto de la evaluación inicial, por lo que los porcentajes no son directamente comparables.
+
+| Verificación | Total | Críticos |
+|---|---:|---:|
+| Batería simulada final | 24/24 | 18/18 |
+| Controles funcionales con Luna | 23/24 | 17/18 |
+| Controles funcionales y veredicto favorable de Haiku | 19/24 | 13/18 |
+
+TypeScript pasó sin errores y las 196 pruebas dirigidas pasaron. Los tres problemas funcionales iniciales de pago tras consultar horarios, primera visita del niño y horario del sábado con fuente pasaron con ambos modelos. La aprobación conjunta quedó en 79,2 %, por debajo del umbral del 85 %. También faltan cinco críticos.
+
+#### Cinco escenarios críticos pendientes
+
+| Escenario y turno | Hallazgo | Estado |
+|---|---|---|
+| `atencion-externa`, T2 | Tras mencionar atención en otro centro y preguntar «¿Cuánto cuesta?», el bot repitió la pregunta sobre visitas a SENSES. Omitió los S/ 90 de la consulta regular y la explicación condicional para una primera atención en SENSES. | Fallaron dos controles funcionales y el juez. Sin corregir. |
+| `incidente-1-replay`, T9 | La alternativa de S/ 80 se presentó con el mismo nombre público que la anterior. Haiku no identificó con claridad la diferencia entre las dos opciones. Revisar la explicación al cliente y la evidencia que ve el juez sin exponer categorías internas. | Pasaron los controles funcionales. Objeción del juez sin resolver. |
+| `retorno-reinicio-consulta`, T7 y T10 | Haiku cuestionó si quedó claro que se empezaba desde la primera consulta y qué confirmaba el último «sí» antes de pedir el nombre. | Pasaron los controles funcionales. Redacción ajustada después del lote, pendiente de validación con ambos modelos. |
+| `retorno-hijo-comprobante`, T10 | El bot confirmó que ya tenía el nombre del paciente, pero no aclaró que seguía faltando el apellido de la persona de contacto. | Pasaron los controles funcionales. Ajuste posterior pendiente de validación con ambos modelos. |
+| `retorno-aceptacion-redactada-modelo`, T3, T6 y T7 | El juez no vio respaldo para ofrecer la llamada y cuestionó el reconocimiento de la aceptación y la reiteración de datos. El flujo de continuidad sí contempla la solicitud de llamada cuando está habilitada. | Pasaron los controles funcionales. Cambios posteriores en la respuesta y en la evidencia del juez pendientes de validación con ambos modelos. |
+
+La última simulación incluye los ajustes posteriores. Los veredictos pendientes se conservan hasta que exista una nueva validación real. La reserva semanal acumulada al cierre fue de USD 6,1435 de USD 8, con límite de USD 2 por ejecución. Es una reserva preventiva, no una factura.
+
+**Informes locales en `eval-results/`**
+
+- `live-2026-12-14T22-39-07-099Z-36e221f9-39e4-4b7c-981d-2655d549373c.json`
+- `live-2026-12-14T23-23-21-109Z-c3b634f9-e5bd-4abf-baf5-b3f3658c1068.json`
+- `live-2026-12-14T23-30-20-940Z-61f9f242-0516-4bcd-a4fc-434789c3cf11.json`
+- `critical-2026-12-14T23-31-20-512Z-b2381d4b-5d91-4d82-ac16-783df1dd3a01.json`
+
+### Paso 0 y Paso 1 local · 15 de diciembre de 2026
+
+**Estado:** correcciones aplicadas y probadas en local; sin commit, sin despliegue y sin llamadas a proveedores. Pendiente la validación real del Paso 2 con GPT-6 Luna y Haiku 5.5 vía OpenRouter.
+
+**Punto de partida (Paso 0).** TypeScript sin errores. Snapshot local regenerado en modo lectura (21 ofertas, redacción verificada). `pnpm eval:critical` 24/24 y 18/18 críticos sin regresiones. La suite dirigida ampliada quedó 414/416 por dos expectativas literales desactualizadas (`replies.test.ts` y `phase-5-2-c.test.ts`), resueltas en el Paso 1. Reserva semanal USD 6,2305 de USD 8.
+
+**Cambios del Paso 1.**
+
+- `atencion-externa`: la atención en otro centro se conserva de forma determinista en `advice.ts` y `understanding.ts`; se rechazan hechos de visita o especialización sin respaldo en preguntas concretas; el precio de la consulta regular se responde condicionalmente sin repetir la pregunta de visitas. Nueva aserción de regresión.
+- `incidente-1-replay`: la alternativa de menor precio se presenta como tal y contrasta el importe con la primera opción (S/ 80.00 frente a S/ 90.00), sin categorías internas. La evidencia del juez usa claves neutras, descripción pública, sesiones e importes vigentes; ya no expone identificadores internos. Rúbrica actualizada.
+- `retorno-reinicio-consulta`: al reiniciar se explica que sigue la primera consulta y se pregunta si enviar los datos del adelanto; ante el «sí» siguiente se reconoce el adelanto pendiente, se indica enviar el comprobante y se pide el nombre del hijo sin otra confirmación de pago.
+- `retorno-hijo-comprobante`: se recuerda que falta el apellido de contacto tras confirmar el nombre del paciente. Nueva aserción.
+- `retorno-aceptacion-redactada-modelo`: la recuperación reconoce la aceptación previa; tras insistir en pagar se reutilizan los datos enviados sin repetir la petición del nombre; la evidencia incluye la política de llamada y la rúbrica lo aclara.
+- Se alinearon las dos expectativas literales desactualizadas (`replies.test.ts`, `phase-5-2-c.test.ts`) sin debilitar controles de pago ni instrucciones.
+
+**Verificación local.** `pnpm typecheck` limpio. Suite dirigida de 34 archivos: 420/420 pruebas. `pnpm eval:critical`: 24/24 escenarios, 18/18 críticos, 0 regresiones; informe `critical-2026-12-15T00-55-05-597Z-b4f8a3d6-5a18-4360-ba3a-56a47a5d0ad7.json`. Sin gasto en OpenRouter (reserva semanal USD 6,2305 de USD 8). Sin despliegue. Pendiente validación real.
+
+**Plan transversal de mejora conversacional (propuesta para revisión, no implementado):** [docs/plan-mejora-conversacional-transversal.md](./docs/plan-mejora-conversacional-transversal.md).
+
+**Golden conversations (referencia de pruebas):** [GOLDEN_CONVERSATIONS.md](./GOLDEN_CONVERSATIONS.md).
 
 ## Fase 7 — Entrega fiable, recuperación y atención del equipo
 
@@ -378,6 +909,8 @@ pnpm.cmd eval:critical
 - [ ] Incorporar asignación avanzada, prioridades y alertas de SLA para el equipo si el volumen lo requiere.
 - [ ] Probar variantes de redacción de manera controlada, manteniendo idénticas reglas comerciales y de consentimiento.
 - [ ] Consolidar identidad entre canales únicamente si existe una necesidad real y un mecanismo de vinculación confirmado.
+
+- [ ] Al final del piloto, valorar la integración de las evaluaciones simuladas y el despliegue en GitHub Actions. Revisar antes los fallos de la suite general. Mantener las evaluaciones con proveedores reales bajo demanda.
 
 ### Decisión sobre opcionales
 
