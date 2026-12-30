@@ -837,7 +837,7 @@ La última simulación incluye los ajustes posteriores. Los veredictos pendiente
 
 ### Paso 0 y Paso 1 local · 15 de diciembre de 2026
 
-**Estado:** correcciones aplicadas y probadas en local; sin commit, sin despliegue y sin llamadas a proveedores. Pendiente la validación real del Paso 2 con GPT-6 Luna y Haiku 5.5 vía OpenRouter.
+**Estado:** correcciones aplicadas, probadas, subidas en el commit `d5fcfc7` y desplegadas a producción el 30 de diciembre de 2026. Sin llamadas a proveedores en esta entrega. Pendiente la validación real del Paso 2 con GPT-6 Luna y Haiku 5.5 vía OpenRouter.
 
 **Punto de partida (Paso 0).** TypeScript sin errores. Snapshot local regenerado en modo lectura (21 ofertas, redacción verificada). `pnpm eval:critical` 24/24 y 18/18 críticos sin regresiones. La suite dirigida ampliada quedó 414/416 por dos expectativas literales desactualizadas (`replies.test.ts` y `phase-5-2-c.test.ts`), resueltas en el Paso 1. Reserva semanal USD 6,2305 de USD 8.
 
@@ -850,7 +850,9 @@ La última simulación incluye los ajustes posteriores. Los veredictos pendiente
 - `retorno-aceptacion-redactada-modelo`: la recuperación reconoce la aceptación previa; tras insistir en pagar se reutilizan los datos enviados sin repetir la petición del nombre; la evidencia incluye la política de llamada y la rúbrica lo aclara.
 - Se alinearon las dos expectativas literales desactualizadas (`replies.test.ts`, `phase-5-2-c.test.ts`) sin debilitar controles de pago ni instrucciones.
 
-**Verificación local.** `pnpm typecheck` limpio. Suite dirigida de 34 archivos: 420/420 pruebas. `pnpm eval:critical`: 24/24 escenarios, 18/18 críticos, 0 regresiones; informe `critical-2026-12-15T00-55-05-597Z-b4f8a3d6-5a18-4360-ba3a-56a47a5d0ad7.json`. Sin gasto en OpenRouter (reserva semanal USD 6,2305 de USD 8). Sin despliegue. Pendiente validación real.
+**Verificación local.** `pnpm typecheck` limpio. Suite dirigida de 34 archivos: 420/420 pruebas. `pnpm eval:critical`: 24/24 escenarios, 18/18 críticos, 0 regresiones; informe `critical-2026-12-15T00-55-05-597Z-b4f8a3d6-5a18-4360-ba3a-56a47a5d0ad7.json`. Sin gasto en OpenRouter (reserva semanal USD 6,2305 de USD 8).
+
+**Despliegue del 30 de diciembre de 2026.** Commit `d5fcfc7` subido a `origin/main`. Publicado en `wa-sensespsicologos` con `--keep-vars`; versión `023f8f61-2efa-4b54-9c2c-2b328b5db911` al 100 % del tráfico (anterior para reversión: `1205b543-2fcd-4ceb-9647-f5ea6b16a60d`). Sin migración SQL. Antes de publicar pasaron `pnpm typecheck`, 131 pruebas dirigidas de horarios, configuración, panel y evaluación, y `pnpm eval:critical` 24/24 (18/18 críticos); la suite completa conserva los fallos preexistentes documentados. `/health` respondió `200 ok` después del despliegue. No se guardaron excepciones sintéticas en producción. Pendiente la prueba por WhatsApp y la validación real del Paso 2.
 
 **Plan transversal de mejora conversacional (propuesta para revisión, no implementado):** [docs/plan-mejora-conversacional-transversal.md](./docs/plan-mejora-conversacional-transversal.md).
 
